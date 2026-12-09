@@ -199,6 +199,37 @@ What this does and does not give: it refuses a model file that was replaced or d
 
 <!-- mutation:start -->
 Each guard has a test that turns the other stages off through `Policy`, so a block can only come from the stage under test (`tests/test_stages.py`). The model's load path, the Unicode classes, `Policy` and the `Verdict` contract have their own files.
+
+The tests were then checked by mutation: change one thing in the source, run the tests, and count the change as killed when a test fails. A change that no test notices is a guard nobody is testing.
+
+| Pass | Mutants | Killed | Survived |
+|---|---|---|---|
+| The 30 hand-written mutations from the review of this package (a guard removed, a limit moved by one, a direction swapped) | 30 | 30 | 0 |
+| Systematic, every single-point change to `__init__.py`, `sanitizer.py`, `guard.py` and `models/__init__.py` | 808 | 808 | 0 |
+
+Of the 808, 722 are killed by a failing test and 86 stop the package from importing, so no test can run. None timed out. No surviving mutant is claimed to be equivalent: there are none left to claim.
+
+**What the systematic pass changes, one at a time:** a statement deleted; a comparison flipped or moved by one (`<` to `<=`); `and` swapped with `or`; one side of an `and`/`or` dropped; `not` added or removed; `True`, `False` and `None` swapped; a number moved up and down by one; a string emptied and changed (the text of f-strings included); a slice removed; a `return` emptied; one argument or keyword of a call dropped; one entry of a dict, set, list or tuple dropped. Type annotations and docstrings are not mutated, and an edit that leaves the program's text the same is not counted.
+
+**The first round** had 831 mutants and 25 survivors. 7 were not changes at all (the mutator rewrote `""` as `''` and `0.0` as `0.0`; it no longer emits those). The other 18, and what was done about each:
+
+| Survivor | Why it survived | Resolution |
+|---|---|---|
+| `from . import guard, sanitizer` deleted in `__init__.py` | every test module imported the submodules itself | killed: `test_check_works_in_a_fresh_process_that_imports_only_the_package` |
+| `from typing import Literal` deleted | annotations were never evaluated | killed: `test_the_annotations_of_the_public_api_resolve` |
+| `Verdict` defaults changed (`sanitized_text=""`, `model_sha=""`, `ms=0.0`), 3 mutants | `check()` always passes them | killed: `test_a_verdict_built_by_hand_has_empty_defaults` |
+| `re.IGNORECASE` dropped from the template markers | replies were only tested in the markers' own case | killed: `test_template_markers_in_a_reply_are_found_in_any_case` |
+| `InconsistentVersionWarning` dropped from `simplefilter("error", ...)` | no test raised an unrelated warning during the load | killed: `test_a_warning_that_is_not_about_the_model_version_does_not_refuse_the_model` |
+| The text of the load-failure message changed, 3 mutants | tests matched only its start | killed: `test_bytes_that_are_not_a_model_are_an_integrity_error_even_when_their_hash_is_recorded` compares the whole message |
+| `from __future__ import annotations` deleted in `sanitizer.py` and `guard.py`, 2 mutants | equivalent: neither file needs it on Python 3.11 | the import was removed |
+| `text.encode("utf-8")` to `text.encode()` | equivalent: UTF-8 is `str.encode`'s default | the source now says `text.encode()` |
+| `m.group(0)` to `m.group()`, 2 mutants | equivalent: `group()` is `group(0)` | the source now says `m.group()` |
+| `predict_proba(...)[0]` to `[-1]` | equivalent: one text gives one row | the source now unpacks `(proba,) = ...`, which fails on any other number of rows |
+| `zip(MODEL_FILES, raws, strict=True)`: `strict` dropped or set to False, 2 mutants | equivalent: both always have two items | `model()` now keeps the bytes in a dict keyed by file name, with no `zip` |
+
+So every equivalent mutant of the first round was removed by writing the simpler code it pointed at, and the second round, on the code as it is now, has no survivor.
+
+The mutation scripts are not part of the package. `backend/tests/test_parity.py` was checked the same way: a change made to only the server's wrappers, or to only the package, fails it.
 <!-- mutation:end -->
 
 ## Develop
