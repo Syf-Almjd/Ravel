@@ -28,13 +28,15 @@ All contributors and participants are expected to adhere to our [Code of Conduct
    ```bash
    python3.11 -m venv .venv
    source .venv/bin/activate
-   pip install -r backend/requirements.txt
+   pip install -r backend/requirements.txt ./packages/ravel-check
    pip install pytest pytest-asyncio httpx ruff
    ```
+   `packages/ravel-check` is Ravel's sanitizer and guard as a library; the server imports it. Use
+   `pip install -e ./packages/ravel-check` when you work on it. From inside `backend/` the path is
+   `../packages/ravel-check`.
 
-3. **Train GUARD Classifier & Seed Data**:
+3. **Seed Data** (the guard model ships inside `ravel-check`; there is nothing to train):
    ```bash
-   python backend/scripts/train_guard.py
    python backend/scripts/seed_chromadb.py
    python backend/scripts/generate_templates.py
    ```
