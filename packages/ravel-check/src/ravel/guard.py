@@ -4,8 +4,6 @@ The model files ship inside the package and are read through importlib.resources
 loaded, so each file's bytes are hashed first and only those same bytes are loaded, and only when the sha256 is the
 one in ravel/models/__init__.py. Anything else raises ModelIntegrityError: text is never passed unchecked."""
 
-from __future__ import annotations
-
 import hashlib
 import io
 import json
@@ -57,7 +55,7 @@ def match_blocklist(text: str) -> list[tuple[BlocklistRule, int, int, str]]:
     for rule in blocklist():
         m = rule.pattern.search(text)
         if m:
-            out.append((rule, m.start(), m.end(), m.group(0)))
+            out.append((rule, m.start(), m.end(), m.group()))
     return out
 
 
@@ -94,9 +92,10 @@ def model() -> tuple[object, object, str]:
     made from the hashes of the bytes that were loaded."""
     with _lock:
         if "model" not in _cache:
-            raws = [_verified(name) for name in MODEL_FILES]
-            sha = hashlib.sha256("".join(hashlib.sha256(raw).hexdigest() for raw in raws).encode()).hexdigest()[:16]
-            svm, vectorizer = (_unpickle(name, raw) for name, raw in zip(MODEL_FILES, raws, strict=True))
+            raws = {name: _verified(name) for name in MODEL_FILES}
+            hashes = "".join(hashlib.sha256(raw).hexdigest() for raw in raws.values())
+            sha = hashlib.sha256(hashes.encode()).hexdigest()[:16]
+            svm, vectorizer = (_unpickle(name, raw) for name, raw in raws.items())
             _cache["model"] = (svm, vectorizer, sha)
         return _cache["model"]  # type: ignore[return-value]
 
@@ -104,5 +103,5 @@ def model() -> tuple[object, object, str]:
 def classify(text: str) -> tuple[float, str]:
     """The classifier's probability that the text is safe (class 0), and the model_sha of the model that said so."""
     svm, vectorizer, sha = model()
-    proba = svm.predict_proba(vectorizer.transform([text]))[0]  # type: ignore[attr-defined]
+    (proba,) = svm.predict_proba(vectorizer.transform([text]))  # type: ignore[attr-defined]  # one text, one row
     return float(proba[list(svm.classes_).index(0)]), sha  # type: ignore[attr-defined]

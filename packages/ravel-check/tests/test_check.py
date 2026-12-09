@@ -108,5 +108,11 @@ def test_changing_a_returned_verdict_does_not_leak_into_the_next():
     assert check("hello").scores["classifier_safe"] > 0.5
 
 
+def test_a_verdict_built_by_hand_has_empty_defaults():
+    assert Verdict(True, False) == Verdict(True, False, (), "", {}, ravel.__version__, "", 0.0)
+    v = Verdict(True, False)
+    assert (v.reasons, v.sanitized_text, v.scores, v.version, v.model_sha, v.ms) == ((), "", {}, ravel.__version__, "", 0.0)
+
+
 def test_a_finding_has_no_span_and_does_not_block_unless_said():
     assert Finding("sanitizer", "code", "kind", "detail") == Finding("sanitizer", "code", "kind", "detail", None, False)

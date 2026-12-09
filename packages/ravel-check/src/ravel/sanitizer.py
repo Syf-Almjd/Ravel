@@ -11,8 +11,6 @@ against the interpreter's Unicode database:
   joiner, and the unassigned code points next to the format characters in U+2060-206F and in the tag block.
 """
 
-from __future__ import annotations
-
 import re
 
 # LINE SEPARATOR, PARAGRAPH SEPARATOR, NARROW NO-BREAK SPACE. They are whitespace: deleting them would join the words
@@ -94,13 +92,13 @@ def normalize_homoglyphs(text: str) -> str:
 
 def find_injections(text: str, patterns: re.Pattern[str]) -> list[tuple[int, int, str]]:
     """Each match of the patterns, as (start, end, matched text)."""
-    return [(m.start(), m.end(), m.group(0)) for m in patterns.finditer(text)]
+    return [(m.start(), m.end(), m.group()) for m in patterns.finditer(text)]
 
 
 def size_problems(text: str, max_bytes: int, max_words: int) -> list[tuple[str, str]]:
-    """Each size limit the cleaned text is over, as (code, detail)."""
+    """Each size limit the cleaned text is over, as (code, detail). Bytes are UTF-8 bytes."""
     out = []
-    n_bytes = len(text.encode("utf-8"))
+    n_bytes = len(text.encode())
     if n_bytes > max_bytes:
         out.append(("payload_too_large", f"{n_bytes} bytes (limit {max_bytes})"))
     n_words = len(text.split())
