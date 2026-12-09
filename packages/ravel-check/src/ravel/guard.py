@@ -85,8 +85,8 @@ def _unpickle(name: str, raw: bytes):
         try:
             return joblib.load(io.BytesIO(raw))
         except Exception as e:
-            raise ModelIntegrityError(f"{name}: can't be loaded by the installed libraries ({type(e).__name__}: {e}); "
-                                      "install the scikit-learn and numpy versions ravel-check requires") from e
+            hint = "install the scikit-learn and numpy versions ravel-check requires"
+            raise ModelIntegrityError(f"{name}: can't be loaded by the installed libraries ({type(e).__name__}: {e}); {hint}") from e
 
 
 def model() -> tuple[object, object, str]:
