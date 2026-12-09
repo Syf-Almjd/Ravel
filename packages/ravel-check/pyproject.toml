@@ -1,16 +1,38 @@
 [project]
 name = "ravel-check"
-version = "0.1.0"
+dynamic = ["version"]  # written once, in src/ravel/__init__.py
 description = "Ravel's input and output checks (sanitizer + guard) as a library: one call, no server, no model call."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Ravel Contributors" }]
 requires-python = ">=3.11"
-dependencies = ["scikit-learn>=1.5,<2", "joblib>=1.4", "numpy>=1.26"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Typing :: Typed",
+]
+dependencies = [
+    # The model files are pickles written by this scikit-learn release. Another release only warns when it loads
+    # them and may score differently, so the package refuses to load them under any other (README, "The model files").
+    "scikit-learn==1.9.1",
+    "joblib>=1.4.0",
+    # 1.26.0 can't read the pickles (no numpy._core); 2.1.0 is the first release for Python 3.13.
+    "numpy>=1.26.1; python_version < '3.13'",
+    "numpy>=2.1.0; python_version >= '3.13'",
+]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/ravel/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ravel"]

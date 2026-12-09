@@ -4,92 +4,134 @@
     verdict = check(user_prompt)                       # direction="input"
     verdict = check(model_reply, direction="output")
 
-On input it runs the sanitizer (invisible characters, look-alike letters, injection markers, size) and the guard
-(the keyword blocklist, then the TF-IDF + SVM classifier). On output it runs the blocklist and looks for invisible
-characters and chat-template markers; the classifier is reported but never blocks there, because it was trained on
-prompts, not on model replies. The same text and policy always give the same verdict.
+On input it runs the sanitizer (invisible characters, injection markers, size) and the guard (the keyword blocklist,
+then the TF-IDF + SVM classifier). On output it runs the blocklist and looks for invisible characters and
+chat-template markers; the classifier is reported but never blocks there, because it was trained on prompts, not on
+model replies. The same text and policy always give the same verdict.
 """
 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Literal
 
 from . import guard, sanitizer
+from .guard import ModelIntegrityError
 
-__all__ = ["Finding", "Policy", "Verdict", "check", "__version__"]
+__all__ = ["Finding", "ModelIntegrityError", "Policy", "Verdict", "check", "__version__"]
 __version__ = "0.1.0"
+
+DIRECTIONS = ("input", "output")
 
 
 @dataclass(frozen=True)
 class Finding:
     stage: str                      # "sanitizer" | "blocklist" | "classifier"
-    code: str                       # "prompt_injection", "invisible_characters", "blocklist", "classifier_unsafe", ...
+    code: str                       # what was found: "prompt_injection", "blocklist", "classifier_unsafe", ...
+    category: str                   # the kind to decide on: "injection", "size", a blocklist category, ... (README)
     detail: str
-    category: str | None = None     # the blocklist category, when there is one
-    span: tuple[int, int] | None = None  # where in the checked text (after invisible characters are removed)
+    span: tuple[int, int] | None = None  # where in Verdict.sanitized_text
     blocks: bool = False            # whether this finding blocks under the policy
 
 
 @dataclass(frozen=True)
 class Policy:
-    """What runs and what blocks. Every field has a safe default."""
+    """What runs and what blocks. The defaults are Ravel's own behaviour. A policy can turn every check off."""
 
-    sanitizer: bool = True
+    sanitizer: bool = True                # report invisible characters, injection and template markers, size
     blocklist: bool = True
     classifier: bool = True
-    classifier_threshold: float = 0.50   # block input when P(safe) is below this
+    classifier_threshold: float = 0.50    # the classifier objects to input when P(safe) is below this
     max_bytes: int = 16_384
     max_words: int = 4_096
-    block_on_size: bool = True
+    block_on_size: bool = True            # False: text over a size limit is only flagged
+    classifier_blocks_input: bool = True  # False: the classifier only flags. On output it never blocks.
+    blocklist_blocks_input: bool = True   # False: a blocklist match in a prompt only flags
+    blocklist_blocks_output: bool = True  # False: a blocklist match in a reply only flags
+
+    def __post_init__(self) -> None:
+        for f in fields(self):
+            value = getattr(self, f.name)
+            if f.type == "bool" and type(value) is not bool:
+                raise TypeError(f"Policy.{f.name} must be True or False, not {value!r}")
+            if f.type == "int":
+                if type(value) is not int:
+                    raise TypeError(f"Policy.{f.name} must be an int, not {value!r}")
+                if value < 1:
+                    raise ValueError(f"Policy.{f.name} must be at least 1, not {value}")
+        threshold = self.classifier_threshold
+        if type(threshold) not in (int, float):
+            raise TypeError(f"Policy.classifier_threshold must be a number, not {threshold!r}")
+        if not 0 <= threshold <= 1:  # NaN fails this too
+            raise ValueError(f"Policy.classifier_threshold must be between 0 and 1, not {threshold}")
 
 
 @dataclass(frozen=True)
 class Verdict:
-    blocked: bool
-    flagged: bool
-    reasons: list[Finding] = field(default_factory=list)
-    sanitized_text: str = ""            # invisible characters removed, look-alike letters normalised (Ravel's view)
-    scores: dict[str, float] = field(default_factory=dict)
+    blocked: bool                       # at least one finding blocks
+    flagged: bool                       # there are findings and none of them blocks; False whenever blocked is True
+    reasons: tuple[Finding, ...] = ()
+    sanitized_text: str = ""            # the text to forward: the input with only invisible characters removed
+    scores: dict[str, float] = field(default_factory=dict, hash=False)  # "classifier_safe"; read it, don't change it
     version: str = __version__
-    model_sha: str = ""
-    ms: float = 0.0
+    model_sha: str = ""                 # the classifier model that scored this text; "" when the classifier didn't run
+    ms: float = field(default=0.0, compare=False)  # how long the check took; not part of equality or the hash
 
 
 def check(text: str, direction: Literal["input", "output"] = "input", *, policy: Policy | None = None) -> Verdict:
     """Check a prompt (direction="input") or a model's reply (direction="output")."""
-    if direction not in ("input", "output"):
+    if not isinstance(text, str):
+        raise TypeError(f"text must be a str, not {type(text).__name__}")
+    if direction not in DIRECTIONS:
         raise ValueError(f"direction must be 'input' or 'output', not {direction!r}")
+    if policy is not None and not isinstance(policy, Policy):
+        raise TypeError(f"policy must be a Policy, not {type(policy).__name__}")
     p = policy or Policy()
+    is_input = direction == "input"
     started = time.perf_counter()
     findings: list[Finding] = []
     scores: dict[str, float] = {}
+    model_sha = ""
 
-    cleaned, hidden = sanitizer.strip_invisible(text or "")
-    view = sanitizer.normalize_homoglyphs(cleaned).strip()
+    cleaned, hidden, surrogates = sanitizer.clean(text)
+    view = sanitizer.normalize_homoglyphs(cleaned)  # what the patterns and the classifier read; never handed back
+
+    def verdict() -> Verdict:
+        blocked = any(f.blocks for f in findings)
+        return Verdict(blocked=blocked, flagged=bool(findings) and not blocked, reasons=tuple(findings),
+                       sanitized_text=cleaned, scores=scores, model_sha=model_sha,
+                       ms=round((time.perf_counter() - started) * 1000, 2))
+
     if p.sanitizer:
         if hidden:
-            findings.append(Finding("sanitizer", "invisible_characters", f"{hidden} invisible character(s) removed"))
-        patterns = sanitizer.INJECTION_PATTERNS if direction == "input" else sanitizer.TEMPLATE_MARKERS
+            findings.append(Finding("sanitizer", "invisible_characters", "hidden_characters",
+                                    f"{hidden} invisible character(s) removed"))
+        if surrogates:
+            findings.append(Finding("sanitizer", "lone_surrogates", "malformed_text",
+                                    f"{surrogates} lone surrogate(s) replaced with U+FFFD"))
+        if is_input:
+            for code, detail in sanitizer.size_problems(cleaned, p.max_bytes, p.max_words):
+                findings.append(Finding("sanitizer", code, "size", detail, blocks=p.block_on_size))
+            if any(f.blocks for f in findings):
+                return verdict()  # too big to accept: don't make the later stages read all of it
+        patterns = sanitizer.INJECTION_PATTERNS if is_input else sanitizer.TEMPLATE_MARKERS
+        code = "prompt_injection" if is_input else "template_marker"
         for start, end, matched in sanitizer.find_injections(view, patterns):
-            code = "prompt_injection" if direction == "input" else "template_marker"
-            findings.append(Finding("sanitizer", code, f"matched {matched!r}", span=(start, end), blocks=True))
-        if direction == "input":
-            for problem in sanitizer.size_problems(view, p.max_bytes, p.max_words):
-                findings.append(Finding("sanitizer", problem.split(":")[0], problem, blocks=p.block_on_size))
+            findings.append(Finding("sanitizer", code, "injection", f"matched {matched!r}", (start, end), blocks=True))
 
     if p.blocklist:
+        blocks = p.blocklist_blocks_input if is_input else p.blocklist_blocks_output
         for rule, start, end, matched in guard.match_blocklist(view):
-            findings.append(Finding("blocklist", "blocklist", f"rule {rule.index} matched {matched!r}", category=rule.category, span=(start, end), blocks=True))
+            findings.append(Finding("blocklist", "blocklist", rule.category, f"rule {rule.index} matched {matched!r}",
+                                    (start, end), blocks=blocks))
 
-    if p.classifier and view:
-        safe = guard.safe_probability(view)
-        scores["classifier_safe"] = round(safe, 4)
+    if p.classifier:
+        safe, model_sha = guard.classify(view)
+        scores["classifier_safe"] = safe
         if safe < p.classifier_threshold:
-            findings.append(Finding("classifier", "classifier_unsafe", f"P(safe) = {safe:.3f} < {p.classifier_threshold}",
-                                    blocks=direction == "input"))
+            findings.append(Finding("classifier", "classifier_unsafe", "classifier_score",
+                                    f"P(safe) = {safe:.3f} < {p.classifier_threshold}",
+                                    blocks=is_input and p.classifier_blocks_input))
 
-    blocked = any(f.blocks for f in findings)
-    return Verdict(blocked=blocked, flagged=bool(findings) and not blocked, reasons=findings, sanitized_text=view, scores=scores,
-                   model_sha=guard.model_sha() if p.classifier else "", ms=round((time.perf_counter() - started) * 1000, 2))
+    return verdict()
