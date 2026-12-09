@@ -12,73 +12,54 @@ Ravel — Stage 1: Input Sanitizer
 First line of defense — runs in < 1ms.
 
 What it does:
-1. Strips invisible/dangerous Unicode characters (zero-width spaces, etc.)
+1. Strips invisible Unicode characters (zero-width spaces, etc.)
 2. Replaces homoglyphs (Cyrillic letters that look like English letters)
 3. Detects obvious prompt injection patterns ("IGNORE ALL INSTRUCTIONS", etc.)
-4. Checks if the input is too large (prevents abuse)
+4. Measures the input's size
 
 If an injection is detected here, the request is blocked immediately
 and never reaches the AI model.
+
+The checks themselves live in the ravel-check package (packages/ravel-check):
+this stage calls ravel.check() and writes its verdict onto the context, so the
+server and every app that imports Ravel decide the same way.
 """
 
-# The patterns and checks live in the ravel-check package (packages/ravel-check), so the server and every app that
-# imports Ravel run the same rules. These names stay importable from here for existing callers.
-from ravel.sanitizer import (  # noqa: F401
-    HOMOGLYPH_MAP,
-    INJECTION_PATTERNS,
-    UNICODE_DANGEROUS,
-    find_injections,
-    normalize_homoglyphs,
-    size_problems,
-    strip_invisible,
-)
+from dataclasses import replace
+
+from ravel import Policy, check
+from ravel.sanitizer import normalize_homoglyphs
 
 import config
 from pipeline import PipelineContext
 
 
+def server_policy() -> Policy:
+    """The server's policy for ravel.check, read from config on every request
+    (the policy engine changes config while the server runs)."""
+    return Policy(
+        classifier_threshold=config.GUARD_CONFIDENCE_THRESHOLD,
+        max_bytes=config.MAX_INPUT_BYTES,
+        max_words=config.MAX_INPUT_TOKENS,
+        block_on_size=False,  # the server measures an oversize input but has never blocked on it
+    )
+
+
 class Sanitizer:
     """Stage 1: Cleans and validates user input before it goes anywhere else."""
 
-    def _strip_unicode(self, text: str) -> str:
-        """Remove invisible characters that could hide malicious instructions."""
-        return strip_invisible(text)[0]
-
-    def _normalize_homoglyphs(self, text: str) -> str:
-        """Replace foreign-alphabet look-alikes with real English letters.
-        This catches attacks like using Cyrillic 'а' instead of English 'a'."""
-        return normalize_homoglyphs(text)
-
-    def _detect_injection(self, text: str) -> list[str]:
-        """Check if the text contains known prompt injection phrases.
-        Returns a list of warnings found."""
-        matches = find_injections(text)
-        return [f"prompt_injection_detected: {len(matches)} pattern(s)"] if matches else []
-
-    def _check_size(self, text: str) -> list[str]:
-        """Reject inputs that are too big (prevents DoS and abuse)."""
-        return size_problems(text, config.MAX_INPUT_BYTES, config.MAX_INPUT_TOKENS)
-
     async def process(self, ctx: PipelineContext) -> PipelineContext:
-        """Run all sanitization checks on the user input.
+        """Run the sanitizer checks on the user input.
         This is called by the Pipeline orchestrator."""
-        text = ctx.raw_input
+        # Only the sanitizer here: the blocklist and the classifier are the Guard stage.
+        verdict = check(ctx.raw_input, policy=replace(server_policy(), blocklist=False, classifier=False))
 
-        # Step 1: Clean the text (remove invisible chars, normalize look-alikes)
-        text = self._strip_unicode(text)
-        text = self._normalize_homoglyphs(text)
-        text = text.strip()
-
-        # Step 2: Detect problems (injections, oversized payloads)
-        flags = []
-        flags.extend(self._detect_injection(text))
-        flags.extend(self._check_size(text))
-
-        # Save the cleaned text for downstream stages
-        ctx.sanitized_input = text
+        # The cleaned text for downstream stages. The server also sends the model
+        # English letters in place of look-alikes, and no surrounding whitespace.
+        ctx.sanitized_input = normalize_homoglyphs(verdict.sanitized_text).strip()
 
         # If we found an injection, block the request immediately
-        if any("injection" in f for f in flags):
+        if verdict.blocked:
             ctx.guard_safe = False
             ctx.guard_confidence = 0.95  # We're very sure this is an injection
             ctx.guard_method = "sanitizer_injection"
