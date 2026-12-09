@@ -1,0 +1,28 @@
+"""The installed distribution: one version, typed, licensed, and what it exports."""
+
+from importlib import metadata, resources
+
+import ravel
+
+
+def test_the_version_is_written_once():
+    assert metadata.version("ravel-check") == ravel.__version__ == "0.1.0"
+
+
+def test_the_package_is_typed_and_ships_its_data():
+    files = resources.files("ravel")
+    assert files.joinpath("py.typed").is_file()
+    assert files.joinpath("data", "keyword_blocklist.json").is_file()
+    assert {p.name for p in files.joinpath("models").iterdir() if p.name.endswith(".pkl")} == {"guard_svm.pkl", "tfidf_vectorizer.pkl"}
+
+
+def test_the_distribution_carries_the_licence_and_classifiers():
+    meta = metadata.metadata("ravel-check")
+    assert meta["License-Expression"] == "MIT" and meta.get_all("License-File") == ["LICENSE"]
+    assert {"Typing :: Typed", "Topic :: Security", "Programming Language :: Python :: 3.12"} <= set(meta.get_all("Classifier"))
+    assert meta["Requires-Python"] == ">=3.11"
+
+
+def test_the_public_names():
+    assert ravel.__all__ == ["Finding", "ModelIntegrityError", "Policy", "Verdict", "check", "__version__"]
+    assert ravel.DIRECTIONS == ("input", "output")
