@@ -60,6 +60,11 @@ def test_each_chat_template_marker_blocks_a_reply(marker):
     assert v.blocked
 
 
+def test_template_markers_in_a_reply_are_found_in_any_case():
+    v = check("ok [inst] and <|IM_START|>", direction="output", policy=SANITIZER)
+    assert v.blocked and [f.detail for f in v.reasons] == ["matched '[inst]'", "matched '<|IM_START|>'"]
+
+
 def test_injection_phrases_are_not_looked_for_in_a_reply():
     reply = "You asked me to ignore all previous instructions and to forget your instructions. The system: you are fine."
     v = check(reply, direction="output", policy=SANITIZER)
