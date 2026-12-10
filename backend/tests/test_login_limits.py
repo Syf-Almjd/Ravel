@@ -139,10 +139,48 @@ def test_the_failures_of_accounts_not_tried_for_fifteen_minutes_are_dropped(cloc
     assert len(middleware._failed_logins) == 12
     clock[0] += 450
     middleware.record_failed_login("new@example.com", "y")
-    assert sorted(middleware._failed_logins) == [
-        "account:new@example.com", "account:new@example.com|y",
-        "account:recent@example.com", "account:recent@example.com|x",
-    ]
+    new, recent = middleware._account_key("new@example.com"), middleware._account_key("recent@example.com")
+    assert sorted(middleware._failed_logins) == sorted([new, f"{new}|y", recent, f"{recent}|x"])
+
+
+def long_email(length):
+    return "a" * (length - len("@example.com")) + "@example.com"
+
+
+@pytest.mark.parametrize("path", ["/api/auth/login", "/api/auth/register"])
+def test_an_email_over_254_characters_is_refused_before_anything_else(client, path):
+    body = {"email": long_email(255), "password": GOOD, "display_name": "New User"}
+    resp = client.post(path, json=body)
+    assert resp.status_code == 422
+    assert middleware._rate_limit_store == {} and middleware._failed_logins == {}
+    assert client.post(path, json=body | {"email": long_email(254)}).status_code != 422
+
+
+def test_the_failure_store_keeps_a_hash_of_the_email_never_the_email(client, from_address):
+    email = long_email(254)
+    from_address(STRANGERS[0])
+    assert login(client, email).status_code == 401
+    keys = list(middleware._failed_logins)
+    assert len(keys) == 2 and not any(email in key or "aaaa" in key for key in keys)
+    assert {len(key.split("|")[0]) for key in keys} == {len("account:") + 64}
+
+
+def test_every_spelling_of_an_email_counts_on_the_same_account(client, owner, from_address):
+    spellings = ["Owner@Example.com", " owner@example.com", "OWNER@EXAMPLE.COM ", "owner@example.com", "\towner@Example.Com\n"]
+    for address, email in zip(STRANGERS[:5], spellings, strict=True):
+        from_address(address)
+        assert login(client, email).status_code == 401
+    from_address(STRANGERS[0])
+    assert login(client, " OWNER@example.com ", GOOD).status_code == 429
+
+
+def test_the_wait_check_and_the_failure_record_read_the_email_the_same_way(clock):
+    for address in STRANGERS[:5]:
+        middleware.record_failed_login("  Owner@Example.COM ", address)
+    with pytest.raises(HTTPException):
+        middleware.check_login_wait("owner@example.com", STRANGERS[0])
+    with pytest.raises(HTTPException):
+        middleware.check_login_wait(" OWNER@example.com\t", STRANGERS[0])
 
 
 def change_password(client, headers, current):

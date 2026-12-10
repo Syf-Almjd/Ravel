@@ -4,6 +4,7 @@ Handles JWT token creation/validation, rate limiting, and route protection.
 This is the "gatekeeper" — it checks who you are before letting you access routes.
 """
 
+import hashlib
 import math
 import os
 import secrets  # For generating cryptographically secure random values
@@ -131,7 +132,13 @@ LOGIN_FAILURE_WINDOW = 900   # Seconds a failed login is remembered
 LOGIN_FREE_FAILURES = 5      # Failed logins on an account before an attempt has to wait
 LOGIN_MAX_WAIT = 300         # The longest wait, in seconds
 LOGIN_ATTACK_FAILURES = 20   # From this many failed logins on an account, every address waits
-_failed_logins: dict[str, list[float]] = {}  # "account:<email>" and "account:<email>|<address>" → failure times
+_failed_logins: dict[str, list[float]] = {}  # "account:<hash>" and "account:<hash>|<address>" → failure times
+
+
+def _account_key(account: str) -> str:
+    """The store's key for an account: a hash of its email, trimmed and lower-cased, so that every spelling of the
+    email counts on the same account and a key is the same size whatever the email."""
+    return "account:" + hashlib.sha256(account.strip().lower().encode("utf-8")).hexdigest()
 
 
 def _recent_failures(key: str, now: float) -> list[float]:
@@ -141,10 +148,11 @@ def _recent_failures(key: str, now: float) -> list[float]:
 def check_login_wait(account: str, address: str):
     """Raises 429, with Retry-After, when an attempt on this account from this address comes before its wait is over."""
     now = time.time()
-    failures = _recent_failures(f"account:{account}", now)
+    key = _account_key(account)
+    failures = _recent_failures(key, now)
     if len(failures) < LOGIN_FREE_FAILURES:
         return
-    if len(failures) < LOGIN_ATTACK_FAILURES and not _recent_failures(f"account:{account}|{address}", now):
+    if len(failures) < LOGIN_ATTACK_FAILURES and not _recent_failures(f"{key}|{address}", now):
         return
     wait = min(2 ** (len(failures) - LOGIN_FREE_FAILURES), LOGIN_MAX_WAIT)
     remaining = failures[-1] + wait - now
@@ -163,7 +171,8 @@ def record_failed_login(account: str, address: str):
     if len(_failed_logins) >= RATE_LIMIT_KEYS:
         for old in [k for k, times in _failed_logins.items() if now - times[-1] >= LOGIN_FAILURE_WINDOW]:
             del _failed_logins[old]
-    for key in (f"account:{account}", f"account:{account}|{address}"):
+    account_key = _account_key(account)
+    for key in (account_key, f"{account_key}|{address}"):
         _failed_logins[key] = [*_recent_failures(key, now), now]
 
 
