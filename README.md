@@ -156,7 +156,9 @@ The server is configured by environment variables, set where it is deployed.
 | `RAVEL_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | The web origins, other than the server's own, whose pages may call the API from a browser. The built frontend is served by the server itself and needs none. A wildcard is refused. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where `python app.py` listens. |
 
-Login attempts are limited to 5 a minute per client address and per account. An account that is not an admin can send 20 prompts a minute to the model, through `/api/query` and `/api/chat` together. The counts are kept in the server process, so run one process, and when the server is behind a reverse proxy tell uvicorn which proxy to trust for the client address (`--forwarded-allow-ips`, or the `FORWARDED_ALLOW_IPS` environment variable, which `docker-compose.yml` passes on).
+**Login limits.** One client address can make 5 login attempts a minute; the next is answered 429. On each account, failed logins are counted for 15 minutes. After 5 of them, the next attempt has to wait 1 second after the last failure, and the wait doubles with each new failure, up to 5 minutes; an attempt that comes sooner is answered 429 with a `Retry-After` header, and its password is not checked. An address that has had no failed login on that account in those 15 minutes does not wait, so failed logins from somewhere else don't keep the owner out. Once an account has had 20 failed logins in 15 minutes, every address waits. An email with no account is counted and answered the same way.
+
+An account that is not an admin can send 20 prompts a minute to the model, through `/api/query` and `/api/chat` together. The counts are kept in the server process, so run one process, and when the server is behind a reverse proxy tell uvicorn which proxy to trust for the client address (`--forwarded-allow-ips`, or the `FORWARDED_ALLOW_IPS` environment variable, which `docker-compose.yml` passes on).
 
 ---
 

@@ -15,7 +15,13 @@ from sqlalchemy.orm import Session as DBSession
 
 from database import Session as SessionModel
 from database import User, get_db
-from middleware import check_rate_limit, create_jwt, require_auth
+from middleware import (
+    check_login_wait,
+    check_rate_limit,
+    create_jwt,
+    record_failed_login,
+    require_auth,
+)
 
 # This groups all auth routes under /api/auth/*
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -215,16 +221,18 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
 @router.post("/login", response_model=AuthResponse)
 async def login(body: LoginRequest, request: Request, db: DBSession = Depends(get_db)):
     """Authenticate with email and password. Returns a JWT token on success."""
-    # Limit the attempts made from one address, and the attempts made on one account from anywhere
+    # Limit the attempts made from one address, and make an account wait between attempts after failed logins
     email = body.email.lower().strip()
-    check_rate_limit(client_address(request))
-    check_rate_limit(f"account:{email}")
+    address = client_address(request)
+    check_rate_limit(address)
+    check_login_wait(email, address)
 
     # Look up the user by email, and check the password against the stored hash.
     # An unknown email is checked against a stand-in hash, so that both answers take the same time.
     user = db.query(User).filter_by(email=email).first()
     password_ok = _verify_password(body.password, user.password_hash if user else _NO_ACCOUNT_HASH)
     if not user or not password_ok:
+        record_failed_login(email, address)
         raise HTTPException(401, "Invalid email or password")  # Vague message to avoid leaking info
 
     # Check if the account was suspended by an admin
