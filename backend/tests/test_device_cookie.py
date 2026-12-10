@@ -1,0 +1,154 @@
+"""
+A browser that has logged in to an account before has a signed device cookie for it. When the account has had so many
+failed logins that every address waits, that browser does not wait, unless its own address has failed on the account;
+the limits on its address still apply.
+"""
+
+import sys
+
+import pytest
+from fastapi.testclient import TestClient
+
+import auth
+import middleware
+
+GOOD = "a-long-passphrase"
+OWNER = "owner@example.com"
+STRANGERS = [f"203.0.113.{n}" for n in range(1, 30)]
+YEAR = 365 * 24 * 3600
+
+
+@pytest.fixture(autouse=True)
+def quick_password_check(monkeypatch):
+    """bcrypt is slow on purpose; these tests try many passwords, and what they check comes before or after it."""
+    monkeypatch.setattr(auth, "_verify_password", lambda password, hashed: password == GOOD)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(middleware.time, "time", lambda: now[0])
+    return now
+
+
+@pytest.fixture
+def owner(db_session):
+    auth.ensure_admin(db_session, OWNER, GOOD)
+
+
+@pytest.fixture
+def from_address(monkeypatch):
+    current = ["198.51.100.1"]
+    monkeypatch.setattr(auth, "client_address", lambda request: current[0])
+    return lambda address: current.__setitem__(0, address)
+
+
+def login(client, password="wrong-password", email=OWNER, cookie=None):
+    """A login from a browser with the given device cookie, or with none."""
+    client.cookies.clear()
+    headers = {"Cookie": f"{middleware.DEVICE_COOKIE}={cookie}".encode("latin-1")} if cookie else {}
+    return client.post("/api/auth/login", json={"email": email, "password": password}, headers=headers)
+
+
+def device_cookie(resp):
+    return resp.cookies[middleware.DEVICE_COOKIE]
+
+
+def attack(client, from_address, count=20):
+    for address in STRANGERS[:count]:
+        from_address(address)
+        assert login(client).status_code == 401
+
+
+def test_a_login_gives_an_httponly_samesite_strict_cookie_sent_only_to_the_auth_routes(client, owner):
+    resp = login(client, GOOD)
+    header = resp.headers["set-cookie"].lower()
+    for part in ("httponly", "samesite=strict", "path=/api/auth", f"max-age={YEAR}"):
+        assert part in header.split("; "), header
+    assert "secure" not in header.split("; ")
+    https = TestClient(sys.modules["app"].app, base_url="https://testserver")
+    assert "secure" in login(https, GOOD).headers["set-cookie"].lower().split("; ")
+
+
+def test_registering_gives_the_cookie_too(client):
+    body = {"email": "new@example.com", "password": GOOD, "display_name": "New User"}
+    assert middleware.DEVICE_COOKIE in client.post("/api/auth/register", json=body).cookies
+
+
+def test_under_attack_a_browser_that_logged_in_before_gets_in(client, owner, from_address):
+    from_address("192.0.2.9")
+    cookie = device_cookie(login(client, GOOD))
+    attack(client, from_address)
+    from_address("192.0.2.2")
+    assert login(client, GOOD).status_code == 429
+    assert login(client, GOOD, cookie=cookie).status_code == 200
+
+
+def test_the_cookie_of_another_account_does_not_count(client, owner, from_address):
+    body = {"email": "other@example.com", "password": GOOD, "display_name": "Other"}
+    from_address("192.0.2.8")
+    cookie = device_cookie(client.post("/api/auth/register", json=body))
+    attack(client, from_address)
+    from_address("192.0.2.2")
+    assert login(client, GOOD, cookie=cookie).status_code == 429
+
+
+def tampered(cookie):
+    user_id, issued, mac = cookie.split(".")
+    yield f"{user_id}.{int(issued) + 1}.{mac}"
+    yield f"{user_id}.{issued}.{mac[:-1]}{'0' if mac[-1] != '0' else '1'}"
+    yield f"{user_id}.{issued}.{mac.upper()}"
+    yield f"{user_id}.{issued}"
+    yield f"{user_id}.{issued}.{mac}.x"
+    yield f"{user_id}.{'9' * 5000}.{mac}"
+    yield f"{user_id}.²{issued}.{mac}"
+    yield ""
+
+
+def test_a_cookie_that_was_changed_does_not_count(client, owner, from_address):
+    from_address("192.0.2.9")
+    cookie = device_cookie(login(client, GOOD))
+    attack(client, from_address)
+    from_address("192.0.2.2")
+    for changed in tampered(cookie):
+        assert login(client, GOOD, cookie=changed).status_code == 429, changed
+
+
+def test_a_cookie_a_year_old_does_not_count(client, owner, from_address, clock):
+    from_address("192.0.2.9")
+    cookie = device_cookie(login(client, GOOD))
+    clock[0] += YEAR
+    attack(client, from_address)
+    from_address("192.0.2.2")
+    assert login(client, GOOD, cookie=cookie).status_code == 429
+    clock[0] -= 1  # the same cookie, a second younger, counts
+    assert login(client, GOOD, cookie=cookie).status_code == 200
+
+
+def test_with_the_cookie_an_address_that_failed_on_the_account_still_waits(client, owner, from_address):
+    from_address("192.0.2.9")
+    cookie = device_cookie(login(client, GOOD))
+    attack(client, from_address)
+    from_address(STRANGERS[0])
+    resp = login(client, GOOD, cookie=cookie)
+    assert (resp.status_code, resp.headers["Retry-After"]) == (429, "300")
+
+
+def test_with_the_cookie_an_address_still_has_five_attempts_a_minute(client, owner, from_address):
+    from_address("192.0.2.9")
+    cookie = device_cookie(login(client, GOOD))
+    assert [login(client, cookie=cookie).status_code for _ in range(4)] == [401] * 4
+    assert login(client, GOOD, cookie=cookie).status_code == 429
+
+
+def test_under_attack_the_password_can_be_changed_from_a_browser_that_logged_in_before(client, owner, from_address):
+    from_address("192.0.2.9")
+    resp = login(client, GOOD)
+    cookie, headers = device_cookie(resp), {"Authorization": f"Bearer {resp.json()['token']}"}
+    attack(client, from_address)
+    from_address("192.0.2.2")
+    change = {"current_password": GOOD, "new_password": "another-passphrase"}
+    client.cookies.clear()
+    assert client.put("/api/auth/me", json=change, headers=headers).status_code == 429
+    client.cookies.set(middleware.DEVICE_COOKIE, cookie)
+    assert client.put("/api/auth/me", json=change, headers=headers).status_code == 200

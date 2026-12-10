@@ -5,15 +5,17 @@ This is the "gatekeeper" — it checks who you are before letting you access rou
 """
 
 import hashlib
+import hmac
 import math
 import os
+import re
 import secrets  # For generating cryptographically secure random values
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import jwt  # PyJWT — JSON Web Token library for creating/verifying tokens
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session as DBSession
 
 import config
@@ -126,7 +128,8 @@ def check_rate_limit(key: str, limit: int = RATE_LIMIT_MAX, detail: str = LOGIN_
 # After 5 of them, the next attempt on the account has to wait 1 second after the last failure, and the wait
 # doubles with each new failure, up to 5 minutes. An address with no failed login on the account in those
 # 15 minutes does not wait, so failures from elsewhere don't keep the owner out, unless the account has had
-# 20 or more failed logins in that time.
+# 20 or more failed logins in that time; even then a browser that has logged in to the account before
+# (it has the account's device cookie) does not wait, unless its own address has failed on the account.
 
 LOGIN_FAILURE_WINDOW = 900   # Seconds a failed login is remembered
 LOGIN_FREE_FAILURES = 5      # Failed logins on an account before an attempt has to wait
@@ -145,14 +148,16 @@ def _recent_failures(key: str, now: float) -> list[float]:
     return [t for t in _failed_logins.get(key, ()) if now - t < LOGIN_FAILURE_WINDOW]
 
 
-def check_login_wait(account: str, address: str):
-    """Raises 429, with Retry-After, when an attempt on this account from this address comes before its wait is over."""
+def check_login_wait(account: str, address: str, known_device: bool = False):
+    """Raises 429, with Retry-After, when an attempt on this account from this address comes before its wait is over.
+    known_device: the attempt comes from a browser that has logged in to this account before."""
     now = time.time()
     key = _account_key(account)
     failures = _recent_failures(key, now)
     if len(failures) < LOGIN_FREE_FAILURES:
         return
-    if len(failures) < LOGIN_ATTACK_FAILURES and not _recent_failures(f"{key}|{address}", now):
+    under_attack = len(failures) >= LOGIN_ATTACK_FAILURES and not known_device
+    if not under_attack and not _recent_failures(f"{key}|{address}", now):
         return
     wait = min(2 ** (len(failures) - LOGIN_FREE_FAILURES), LOGIN_MAX_WAIT)
     remaining = failures[-1] + wait - now
@@ -174,6 +179,38 @@ def record_failed_login(account: str, address: str):
     account_key = _account_key(account)
     for key in (account_key, f"{account_key}|{address}"):
         _failed_logins[key] = [*_recent_failures(key, now), now]
+
+
+# ─── Device cookie ───────────────────────────────────────────
+# A login gives the browser a cookie that says it has logged in to this account: the account's id, when it was
+# given, and an HMAC of both made with the server's secret. It is HttpOnly and SameSite=Strict, sent only to
+# /api/auth, and kept for a year.
+
+DEVICE_COOKIE = "ravel_device"
+DEVICE_COOKIE_PATH = "/api/auth"
+DEVICE_MAX_AGE = 365 * 24 * 3600  # Seconds
+
+
+def _device_mac(user_id: str, issued: int) -> str:
+    return hmac.new(JWT_SECRET.encode(), f"ravel-device:{user_id}:{issued}".encode(), hashlib.sha256).hexdigest()
+
+
+def give_device_cookie(response: Response, request: Request, user_id: str):
+    """Give the browser the device cookie of this account; Secure when the request came over HTTPS."""
+    issued = int(time.time())
+    response.set_cookie(
+        DEVICE_COOKIE, f"{user_id}.{issued}.{_device_mac(user_id, issued)}", max_age=DEVICE_MAX_AGE,
+        path=DEVICE_COOKIE_PATH, httponly=True, samesite="strict", secure=request.url.scheme == "https",
+    )
+
+
+def known_device(request: Request, user_id: str) -> bool:
+    """Whether the request carries a device cookie, still in date, that this server made for this account."""
+    parts = request.cookies.get(DEVICE_COOKIE, "").split(".")
+    if len(parts) != 3 or parts[0] != user_id or not re.fullmatch(r"[0-9]{1,12}", parts[1]):
+        return False
+    issued = int(parts[1])
+    return 0 <= time.time() - issued < DEVICE_MAX_AGE and hmac.compare_digest(parts[2], _device_mac(user_id, issued))
 
 
 # ─── FastAPI Dependencies ────────────────────────────────────

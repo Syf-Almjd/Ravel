@@ -10,7 +10,7 @@ import uuid  # For generating unique user IDs
 from datetime import UTC, datetime
 
 import bcrypt  # For secure password hashing (industry standard)
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
@@ -22,6 +22,8 @@ from middleware import (
     check_login_wait,
     check_rate_limit,
     create_jwt,
+    give_device_cookie,
+    known_device,
     record_failed_login,
     require_auth,
 )
@@ -181,7 +183,7 @@ def _user_to_response(user: User) -> UserResponse:
 # ─── Routes ──────────────────────────────────────────────────
 
 @router.post("/register", response_model=AuthResponse)
-def register(body: RegisterRequest, request: Request, db: DBSession = Depends(get_db)):
+def register(body: RegisterRequest, request: Request, response: Response, db: DBSession = Depends(get_db)):
     """Create a new account, always with the role "user". The admin account comes from the deployment."""
     # Prevent spam — limit how many registrations per address
     check_rate_limit(client_address(request))
@@ -234,6 +236,7 @@ def register(body: RegisterRequest, request: Request, db: DBSession = Depends(ge
     session = SessionModel(token_jti=jti, user_id=user.id, expires_at=exp)
     db.add(session)
     db.commit()
+    give_device_cookie(response, request, user.id)
 
     return AuthResponse(
         user=_user_to_response(user),
@@ -242,17 +245,19 @@ def register(body: RegisterRequest, request: Request, db: DBSession = Depends(ge
 
 
 @router.post("/login", response_model=AuthResponse)
-def login(body: LoginRequest, request: Request, db: DBSession = Depends(get_db)):
-    """Authenticate with email and password. Returns a JWT token on success."""
-    # Limit the attempts made from one address, and make an account wait between attempts after failed logins
+def login(body: LoginRequest, request: Request, response: Response, db: DBSession = Depends(get_db)):
+    """Authenticate with email and password. Returns a JWT token on success, and gives the browser the account's
+    device cookie."""
+    # Limit the attempts made from one address, and make an account wait between attempts after failed logins;
+    # a browser that has logged in to this account before is not held by failures from other addresses
     email = body.email.lower().strip()
     address = client_address(request)
     check_rate_limit(address)
-    check_login_wait(email, address)
-
-    # Look up the user by email, and check the password against the stored hash.
-    # An unknown email is checked against a stand-in hash, so that both answers take the same time.
     user = db.query(User).filter_by(email=email).first()
+    check_login_wait(email, address, known_device=user is not None and known_device(request, user.id))
+
+    # Check the password against the stored hash.
+    # An unknown email is checked against a stand-in hash, so that both answers take the same time.
     password_ok = _verify_password(body.password, user.password_hash if user else _NO_ACCOUNT_HASH)
     if not user or not password_ok:
         record_failed_login(email, address)
@@ -273,6 +278,7 @@ def login(body: LoginRequest, request: Request, db: DBSession = Depends(get_db))
     session = SessionModel(token_jti=jti, user_id=user.id, expires_at=exp)
     db.add(session)
     db.commit()
+    give_device_cookie(response, request, user.id)
 
     return AuthResponse(
         user=_user_to_response(user),
@@ -326,7 +332,7 @@ def update_profile(
         # The same limits as a login: per address, and a wait on the account after failed checks
         address = client_address(request)
         check_rate_limit(address)
-        check_login_wait(user.email, address)
+        check_login_wait(user.email, address, known_device=known_device(request, user.id))
         if not _verify_password(body.current_password, user.password_hash):
             record_failed_login(user.email, address)
             raise HTTPException(400, "Current password is incorrect")
