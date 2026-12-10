@@ -14,6 +14,7 @@ import jwt  # PyJWT — JSON Web Token library for creating/verifying tokens
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session as DBSession
 
+import config
 from database import Session as SessionModel
 from database import User, get_db
 
@@ -21,25 +22,41 @@ from database import User, get_db
 # JWT tokens are how we keep users logged in without storing passwords in cookies.
 
 JWT_ALGORITHM = "HS256"       # HMAC-SHA256 (standard signing algorithm)
-JWT_EXPIRY_HOURS = 24          # Tokens expire after 24 hours
+MIN_SECRET_CHARS = 32
 
-# The secret key is used to sign tokens — if someone gets it, they can forge tokens.
-# We auto-generate it on first run and save it to a file so it survives restarts.
+# The secret key signs tokens: whoever has it can sign a token for any account.
+# It comes from the RAVEL_JWT_SECRET environment variable, or from a file that only the server's user can read,
+# written on first run so that it survives restarts.
 SECRET_KEY_PATH = os.path.join(os.path.dirname(__file__), "data", ".secret_key")
 
-def _load_or_create_secret():
-    """Load the signing secret from file, or generate a new one if it doesn't exist."""
-    os.makedirs(os.path.dirname(SECRET_KEY_PATH), exist_ok=True)
-    if os.path.exists(SECRET_KEY_PATH):
-        with open(SECRET_KEY_PATH) as f:
-            return f.read().strip()
-    # First run — generate a random 64-character hex string as the secret
-    secret = secrets.token_hex(32)
-    with open(SECRET_KEY_PATH, "w") as f:
-        f.write(secret)
+
+def load_or_create_secret(path: str = SECRET_KEY_PATH, environ=os.environ) -> str:
+    """The signing secret: from the environment, else from the key file, which is created if it isn't there.
+
+    The file is opened for its owner only, and a file left open to others by an older version is closed.
+    A secret shorter than 32 characters stops the server instead of signing with it."""
+    secret = environ.get("RAVEL_JWT_SECRET")
+    if secret is None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            os.chmod(path, 0o600)
+            with open(path) as f:
+                secret = f.read().strip()
+        else:
+            secret = secrets.token_hex(32)
+            with os.fdopen(descriptor, "w") as f:
+                f.write(secret)
+    if len(secret) < MIN_SECRET_CHARS:
+        raise ValueError(
+            "the token signing secret must be at least 32 characters: "
+            f"set RAVEL_JWT_SECRET, or delete {path} so that a new one is written"
+        )
     return secret
 
-JWT_SECRET = _load_or_create_secret()
+
+JWT_SECRET = load_or_create_secret()
 
 
 # ─── JWT Token Operations ────────────────────────────────────
@@ -49,7 +66,7 @@ def create_jwt(user_id: str, role: str) -> tuple[str, str, datetime]:
     Returns (token_string, unique_token_id, expiry_datetime)."""
     jti = str(uuid.uuid4())  # Unique ID for this token (used for revocation)
     now = datetime.now(UTC)
-    exp = now + timedelta(hours=JWT_EXPIRY_HOURS)
+    exp = now + timedelta(hours=config.JWT_EXPIRY_HOURS)
     payload = {
         "sub": user_id,       # "subject" — who this token belongs to
         "role": role,          # Their role (admin/user) — checked by require_admin
@@ -65,8 +82,9 @@ def decode_jwt(token: str) -> dict:
     """Decode and verify a JWT token. Returns the payload dict.
     Raises HTTP 401 if token is expired or tampered with."""
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-        return payload
+        return jwt.decode(
+            token, JWT_SECRET, algorithms=[JWT_ALGORITHM], options={"require": ["exp", "sub", "jti"]}
+        )
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
@@ -129,14 +147,11 @@ async def get_current_user(
     except HTTPException:
         return None
 
-    user_id = payload.get("sub")
-    jti = payload.get("jti")
-    if not user_id:
-        return None
+    user_id = payload["sub"]
 
-    # Check if this token was revoked (e.g. user logged out)
-    session = db.query(SessionModel).filter_by(token_jti=jti).first()
-    if session and session.revoked:
+    # A token counts only while its session is on record for this user and not revoked (e.g. by logging out)
+    session = db.query(SessionModel).filter_by(token_jti=payload["jti"]).first()
+    if not session or session.revoked or session.user_id != user_id:
         return None
 
     # Look up the user and make sure they're not banned
