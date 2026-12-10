@@ -179,6 +179,8 @@ Every route under `/api` needs `Authorization: Bearer <jwt_token>`, except `GET 
 | `PUT` | `/api/auth/me` | Change the display name, or the password (with `current_password`); a new password ends every other session of the account, and the session that made the change stays |
 | `POST` | `/api/auth/logout` | Revoke this session's token; answers 500 when it could not be revoked, and the session then stays valid |
 
+Registering an email that already has an account is answered 409. Registering logs the new account in at once, and the server sends no email to confirm an address, so it can't give that email the same answer as a new one: it would have to log the caller into an account that isn't theirs, or hand out a login that doesn't work. Registration counts toward the same 5 attempts a minute per address as logging in, and an admin can close it.
+
 ### Security Gateway & Pipeline
 | Method | Endpoint | Description |
 |---|---|---|
