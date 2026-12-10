@@ -46,6 +46,7 @@ def fresh_rate_limit():
     import middleware
 
     middleware._rate_limit_store.clear()
+    middleware._failed_logins.clear()
 
 
 @pytest.fixture

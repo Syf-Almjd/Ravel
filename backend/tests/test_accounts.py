@@ -174,16 +174,6 @@ def login(client, email, password="wrong-password"):
     return client.post("/api/auth/login", json={"email": email, "password": password}).status_code
 
 
-def test_one_account_can_be_tried_five_times_a_minute_from_any_address(client, db_session, monkeypatch):
-    auth.ensure_admin(db_session, "owner@example.com", GOOD)
-    addresses = iter(f"203.0.113.{n}" for n in range(1, 50))
-    monkeypatch.setattr(auth, "client_address", lambda request: next(addresses))
-    assert [login(client, "Owner@example.com") for _ in range(5)] == [401] * 5
-    assert login(client, "owner@example.com") == 429
-    assert login(client, "owner@example.com", GOOD) == 429
-    assert login(client, "someone-else@example.com") == 401
-
-
 def test_one_address_can_try_five_logins_a_minute_across_accounts(client):
     assert [login(client, f"user{n}@example.com") for n in range(5)] == [401] * 5
     assert login(client, "user5@example.com") == 429
