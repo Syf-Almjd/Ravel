@@ -97,7 +97,8 @@ For operators:
 - The admin settings are enforced, a request can name only an allowed model (by default only the default model), and the Admin page's guard threshold field is gone: the threshold is set in the security policy. An unknown setting or a value that is not valid is answered 400.
 - When `RAVEL_ADMIN_EMAIL` names an existing account that is not an admin, the server logs a warning, and it does not start if there is no admin account at all.
 - An error while asking the model is logged with its request id; the caller gets only the id.
-- `GET /api/health` asks Ollama at most once every 10 seconds, and names the default model only to a logged-in caller.
+- `GET /api/health` asks Ollama at most once every 10 seconds, names no model (`GET /api/models` names the default model to a logged-in caller), and uses no database connection, so it answers while the server is busy.
+- Database work and password hashing run in worker threads, never on the server's event loop, so the server keeps answering under load and stops promptly on SIGTERM.
 - A memory's importance is a number from 0 to 1 everywhere: the API answers 422 to any other.
 
 ---
@@ -210,7 +211,7 @@ Registering an email that already has an account is answered 409. Registering lo
 | `POST` | `/api/query` | Single-turn prompt submission through the security pipeline |
 | `POST` | `/api/query/raw` | **admin** Bypass security pipeline for red-team benchmarking |
 | `GET` | `/api/models` | The models a request may name, the default first |
-| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open). Ollama is asked at most once every 10 seconds; the default model is named only to a logged-in caller |
+| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open). Ollama is asked at most once every 10 seconds. It names no model and uses no database connection |
 | `GET` | `/api/telemetry` | Latency metrics of the caller's own requests; of every request for an admin |
 | `GET` | `/api/requests/history` | The caller's own processed queries; every query for an admin |
 | `POST` | `/api/reset-metrics` | **admin** Reset telemetry counters and transaction logs |

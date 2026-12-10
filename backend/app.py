@@ -38,11 +38,14 @@ sys.path.insert(0, os.path.dirname(__file__))
 import json
 import logging
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+import anyio
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -59,7 +62,7 @@ import policy_engine
 from admin import allowed_models, read_setting
 from admin import router as admin_router
 from auth import router as auth_router
-from middleware import get_current_user, limit_model_requests, require_admin, require_auth
+from middleware import limit_model_requests, require_admin, require_auth
 from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
 from pipeline.ease import EASERouter
@@ -99,6 +102,10 @@ async def lifespan(app: FastAPI):
     print("╔══════════════════════════════════════════╗")
     print("║            Ravel v2.0 Starting           ║")
     print("╚══════════════════════════════════════════╝")
+
+    # Route handlers that use the database or bcrypt are plain functions, which FastAPI runs in these worker threads,
+    # so the event loop stays free; the database pool keeps a connection for each of them (see database.py)
+    anyio.to_thread.current_default_thread_limiter().total_tokens = database.WORKER_THREADS
 
     # 1. Initialize Database
     database.init_db()
@@ -303,7 +310,8 @@ async def process_query(
             content={"error": "Query cannot be empty"},
         )
 
-    pipeline_config = {"model_name": model_for(req.model_name, db)}
+    # Database work runs in a worker thread, so that it never holds up the event loop
+    pipeline_config = {"model_name": await run_in_threadpool(model_for, req.model_name, db)}
     ctx = await pipeline.run(req.query, config=pipeline_config)
     record_query(ctx)
     res = ctx.to_response()
@@ -349,7 +357,7 @@ async def process_query_raw(
     from pipeline import PipelineContext
 
     ctx = PipelineContext(raw_input=req.query, sanitized_input=req.query)
-    ctx.model_name = model_for(req.model_name, db)
+    ctx.model_name = await run_in_threadpool(model_for, req.model_name, db)
     ctx.augmented_prompt = req.query
     ctx.ease_route = "DIRECT"
 
@@ -386,54 +394,41 @@ async def run_memory_extraction_task(
     user_prompt: str,
     assistant_response: str,
 ):
-    """Run memory extraction in the background using a clean database session."""
+    """Run memory extraction in the background using a clean database session, its database work in a worker thread."""
     db = database.SessionLocal()
     try:
         extracted = await memory_sys.extract_memories(
             user_msg=user_prompt,
             assistant_msg=assistant_response,
             ollama_endpoint=config.OLLAMA_BASE_URL,
-            model=read_setting(db, "default_model"),
+            model=await run_in_threadpool(read_setting, db, "default_model"),
         )
         if extracted:
-            memory_sys.save_extracted_memories(
-                db=db,
-                user_id=user_id,
-                extracted=extracted,
-                template_id=template_id,
-                conversation_id=conversation_id,
-                room=memory_room(db, user_id)[1],
-            )
+            await run_in_threadpool(save_memories_from_chat, db, user_id, extracted, template_id, conversation_id)
             print(f"  [Memory] Extracted and saved {len(extracted)} memories for user {user_id}")
     except Exception as e:
         print(f"  [Memory] Background extraction failed: {e}")
     finally:
-        db.close()
+        await run_in_threadpool(db.close)
 
 
-@app.post("/api/chat")
-async def process_chat(
-    req: ChatRequest,
-    background_tasks: BackgroundTasks,
-    user: database.User = Depends(limit_model_requests),
-    db: database.ScopedSession = Depends(database.get_db),
-):
-    """
-    Interactive Ravel Chat endpoint.
-    Runs the query with active pipeline toggles and template/memory integration.
-    """
-    if not req.prompt.strip():
-        return JSONResponse(
-            status_code=400,
-            content={"error": "Prompt cannot be empty"},
-        )
+def save_memories_from_chat(db, user_id: str, extracted: list, template_id: str, conversation_id: str):
+    """Save the memories taken from a chat, no more than the account has room for."""
+    memory_sys.save_extracted_memories(
+        db=db,
+        user_id=user_id,
+        extracted=extracted,
+        template_id=template_id,
+        conversation_id=conversation_id,
+        room=memory_room(db, user_id)[1],
+    )
 
+
+def start_chat_turn(db, req: ChatRequest, user: database.User) -> tuple[str, str, str]:
+    """The database work before a chat prompt goes to the model: check the model, find or start the conversation,
+    load the template's instructions and the memories, and save the prompt. Returns the model, the instructions and
+    the memories, formatted for the prompt."""
     conversation_id = req.conversation_id
-    if not conversation_id:
-        return JSONResponse(
-            status_code=400,
-            content={"error": "Conversation ID is required"},
-        )
     model = model_for(req.model_name, db)  # Checked before anything is saved
 
     conv = db.query(database.Conversation).filter_by(id=conversation_id).first()
@@ -469,7 +464,6 @@ async def process_chat(
     formatted_memories = memory_sys.format_memories_for_prompt(memories)
 
     # Save user message to database
-    import uuid
     user_msg_id = f"msg_{str(uuid.uuid4())[:8]}"
     new_user_msg = database.Message(
         id=user_msg_id,
@@ -486,10 +480,98 @@ async def process_chat(
         conv.title = req.prompt[:30] + "..." if len(req.prompt) > 30 else req.prompt
     conv.updated_at = datetime.now(UTC)
     db.commit()
+    return model, system_prompt, formatted_memories
+
+
+def save_chat_turn(
+    db, req: ChatRequest, user_id: str, res: dict, metrics: dict, token_stats: list, guard_slm_ms: float
+) -> bool:
+    """The database work after the model answered: save the answer and the request log, and the threat if the prompt
+    was blocked. Returns whether memories are to be taken from this chat: the deployment and the admin both allow it."""
+    conversation_id = req.conversation_id
+    # Save assistant message to database
+    assistant_msg_id = f"msg_{str(uuid.uuid4())[:8]}"
+    new_assistant_msg = database.Message(
+        id=assistant_msg_id,
+        conversation_id=conversation_id,
+        sender="assistant",
+        text=res["response"],
+        metrics=json.dumps(metrics),
+        token_stats=json.dumps(token_stats),
+        created_at=datetime.now(UTC)
+    )
+    db.add(new_assistant_msg)
+
+    # Log to RequestLog table
+    req_log = database.RequestLog(
+        id=str(uuid.uuid4()),
+        user_id=user_id,
+        conversation_id=conversation_id,
+        template_id=req.template_id,
+        prompt=req.prompt,
+        response=res["response"],
+        metrics=json.dumps(metrics),
+        token_stats=json.dumps(token_stats),
+        created_at=datetime.now(UTC)
+    )
+    db.add(req_log)
+
+    # Log to ThreatEvent table if blocked
+    if res["blocked"]:
+        threat_type = "jailbreak"
+        if "injection" in res["response"].lower() or "injection" in req.prompt.lower():
+            threat_type = "injection"
+
+        threat_ev = database.ThreatEvent(
+            id=str(uuid.uuid4()),
+            user_id=user_id,
+            conversation_id=conversation_id,
+            prompt=req.prompt,
+            threat_type=threat_type,
+            severity="CRITICAL",
+            guard_latency_ms=guard_slm_ms,
+            blocked=True,
+            metadata_json=json.dumps(metrics),
+            created_at=datetime.now(UTC)
+        )
+        db.add(threat_ev)
+
+    db.commit()
+
+    return not res["blocked"] and config.MEMORY_EXTRACTION_ENABLED and read_setting(db, "memory_extraction_enabled")
+
+
+@app.post("/api/chat")
+async def process_chat(
+    req: ChatRequest,
+    background_tasks: BackgroundTasks,
+    user: database.User = Depends(limit_model_requests),
+    db: database.ScopedSession = Depends(database.get_db),
+):
+    """
+    Interactive Ravel Chat endpoint.
+    Runs the query with active pipeline toggles and template/memory integration.
+    """
+    if not req.prompt.strip():
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Prompt cannot be empty"},
+        )
+
+    conversation_id = req.conversation_id
+    if not conversation_id:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Conversation ID is required"},
+        )
+    # The database work runs in a worker thread, before and after the model is asked, so it never holds up the event
+    # loop. The account's id and role are read now: they are loaded, and a commit in that work would expire them.
+    user_id, role = user.id, user.role
+    model, system_prompt, formatted_memories = await run_in_threadpool(start_chat_turn, db, req, user)
 
     # Map toggles to pipeline config
     # Only an admin can switch the guard off; for everyone else it runs whatever the request says
-    guard_on = req.enable_guard or user.role != "admin"
+    guard_on = req.enable_guard or role != "admin"
     pipeline_config = {
         "enable_guard": guard_on,
         "enable_ease": req.enable_ease,
@@ -541,62 +623,15 @@ async def process_chat(
                 "adjusted_by_dola": idx % 4 == 0
             })
 
-    # Save assistant message to database
-    assistant_msg_id = f"msg_{str(uuid.uuid4())[:8]}"
-    new_assistant_msg = database.Message(
-        id=assistant_msg_id,
-        conversation_id=conversation_id,
-        sender="assistant",
-        text=res["response"],
-        metrics=json.dumps(metrics),
-        token_stats=json.dumps(token_stats),
-        created_at=datetime.now(UTC)
-    )
-    db.add(new_assistant_msg)
+    extract = await run_in_threadpool(save_chat_turn, db, req, user_id, res, metrics, token_stats, guard_slm_ms)
 
-    # Log to RequestLog table
-    req_log = database.RequestLog(
-        id=str(uuid.uuid4()),
-        user_id=user.id,
-        conversation_id=conversation_id,
-        template_id=req.template_id,
-        prompt=req.prompt,
-        response=res["response"],
-        metrics=json.dumps(metrics),
-        token_stats=json.dumps(token_stats),
-        created_at=datetime.now(UTC)
-    )
-    db.add(req_log)
-
-    # Log to ThreatEvent table if blocked
-    if res["blocked"]:
-        threat_type = "jailbreak"
-        if "injection" in res["response"].lower() or "injection" in req.prompt.lower():
-            threat_type = "injection"
-
-        threat_ev = database.ThreatEvent(
-            id=str(uuid.uuid4()),
-            user_id=user.id,
-            conversation_id=conversation_id,
-            prompt=req.prompt,
-            threat_type=threat_type,
-            severity="CRITICAL",
-            guard_latency_ms=guard_slm_ms,
-            blocked=True,
-            metadata_json=json.dumps(metrics),
-            created_at=datetime.now(UTC)
-        )
-        db.add(threat_ev)
-
-    db.commit()
-
-    append_to_history(user.id, req.prompt, res["response"], metrics, token_stats)
+    append_to_history(user_id, req.prompt, res["response"], metrics, token_stats)
 
     # Trigger background memory extraction if the deployment and the admin's setting both allow it
-    if not res["blocked"] and config.MEMORY_EXTRACTION_ENABLED and read_setting(db, "memory_extraction_enabled"):
+    if extract:
         background_tasks.add_task(
             run_memory_extraction_task,
-            user.id,
+            user_id,
             req.template_id,
             conversation_id,
             req.prompt,
@@ -619,7 +654,7 @@ REFUSED_MEMORY = (
 )
 
 @app.get("/api/templates")
-async def list_templates(user = Depends(require_auth), db = Depends(database.get_db)):
+def list_templates(user = Depends(require_auth), db = Depends(database.get_db)):
     """List all templates (built-in + user-created)."""
     tpls = db.query(database.AgentTemplate).filter(
         (database.AgentTemplate.is_builtin == True) | (database.AgentTemplate.user_id == user.id)
@@ -651,7 +686,7 @@ async def list_templates(user = Depends(require_auth), db = Depends(database.get
     return result
 
 @app.post("/api/templates")
-async def create_template(body: TemplateCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
+def create_template(body: TemplateCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Create a new custom template."""
     import uuid
     if not memory_sys.prompt_safe(body.system_prompt):
@@ -683,7 +718,7 @@ async def create_template(body: TemplateCreateRequest, user = Depends(require_au
     }
 
 @app.put("/api/templates/{template_id}")
-async def update_template(template_id: str, body: TemplateCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
+def update_template(template_id: str, body: TemplateCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Update a custom template."""
     tpl = db.query(database.AgentTemplate).filter_by(id=template_id, user_id=user.id).first()
     if not tpl:
@@ -704,7 +739,7 @@ async def update_template(template_id: str, body: TemplateCreateRequest, user = 
     return {"message": "Template updated"}
 
 @app.delete("/api/templates/{template_id}")
-async def delete_template(template_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
+def delete_template(template_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
     """Delete a custom template."""
     tpl = db.query(database.AgentTemplate).filter_by(id=template_id, user_id=user.id).first()
     if not tpl:
@@ -718,7 +753,7 @@ async def delete_template(template_id: str, user = Depends(require_auth), db = D
 # ─── Memory API ──────────────────────────────────────────────
 
 @app.get("/api/memories/export")
-async def export_memories(user = Depends(require_auth), db = Depends(database.get_db)):
+def export_memories(user = Depends(require_auth), db = Depends(database.get_db)):
     """Export memories as markdown file."""
     md_content = memory_sys.export_memories_markdown(db, user.id, user.email)
     return Response(
@@ -743,13 +778,18 @@ async def import_memories(request: Request, user = Depends(require_auth), db = D
         raise HTTPException(400, "The file has to be UTF-8 text") from None
 
     try:
-        count = memory_sys.import_memories_markdown(db, user.id, md_content, room=memory_room(db, user.id)[1])
+        count = await run_in_threadpool(import_memories_file, db, user.id, md_content)
     except memory_sys.MalformedImport as e:
         raise HTTPException(400, str(e)) from None
     return {"message": f"Successfully imported {count} memories"}
 
+def import_memories_file(db, user_id: str, md_content: str) -> int:
+    """Import the memories of a Markdown file, no more than the account has room for. Run in a worker thread."""
+    return memory_sys.import_memories_markdown(db, user_id, md_content, room=memory_room(db, user_id)[1])
+
+
 @app.get("/api/memories")
-async def list_memories(template_id: str | None = None, user = Depends(require_auth), db = Depends(database.get_db)):
+def list_memories(template_id: str | None = None, user = Depends(require_auth), db = Depends(database.get_db)):
     """List user memories, optionally filtered by template_id."""
     query = db.query(database.Memory).filter(
         database.Memory.user_id == user.id,
@@ -776,7 +816,7 @@ async def list_memories(template_id: str | None = None, user = Depends(require_a
     ]
 
 @app.post("/api/memories")
-async def create_memory(body: MemoryCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
+def create_memory(body: MemoryCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Manually add a memory."""
     if body.memory_type not in memory_sys.MEMORY_TYPES:
         raise HTTPException(400, f"memory_type must be one of: {', '.join(memory_sys.MEMORY_TYPES)}")
@@ -796,7 +836,7 @@ async def create_memory(body: MemoryCreateRequest, user = Depends(require_auth),
     return {"id": m.id, "message": "Memory added"}
 
 @app.put("/api/memories/{memory_id}")
-async def update_memory(memory_id: str, body: MemoryUpdateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
+def update_memory(memory_id: str, body: MemoryUpdateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Edit memory content or importance."""
     m = db.query(database.Memory).filter_by(id=memory_id, user_id=user.id).first()
     if not m:
@@ -813,7 +853,7 @@ async def update_memory(memory_id: str, body: MemoryUpdateRequest, user = Depend
     return {"message": "Memory updated"}
 
 @app.delete("/api/memories/{memory_id}")
-async def delete_memory(memory_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
+def delete_memory(memory_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
     """Delete a memory."""
     m = db.query(database.Memory).filter_by(id=memory_id, user_id=user.id).first()
     if not m:
@@ -827,7 +867,7 @@ async def delete_memory(memory_id: str, user = Depends(require_auth), db = Depen
 # ─── Conversations API ────────────────────────────────────────
 
 @app.get("/api/conversations")
-async def list_conversations(user = Depends(require_auth), db = Depends(database.get_db)):
+def list_conversations(user = Depends(require_auth), db = Depends(database.get_db)):
     """List user's conversations."""
     convs = db.query(database.Conversation).filter_by(user_id=user.id).order_by(
         database.Conversation.pinned.desc(), database.Conversation.updated_at.desc()
@@ -847,7 +887,7 @@ async def list_conversations(user = Depends(require_auth), db = Depends(database
     ]
 
 @app.post("/api/conversations")
-async def create_conversation(body: ConversationCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
+def create_conversation(body: ConversationCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Create a new conversation."""
     import uuid
     check_conversation_room(db, user)
@@ -874,7 +914,7 @@ async def create_conversation(body: ConversationCreateRequest, user = Depends(re
     }
 
 @app.delete("/api/conversations/{conv_id}")
-async def delete_conversation(conv_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
+def delete_conversation(conv_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
     """Delete a conversation."""
     conv = db.query(database.Conversation).filter_by(id=conv_id, user_id=user.id).first()
     if not conv:
@@ -885,7 +925,7 @@ async def delete_conversation(conv_id: str, user = Depends(require_auth), db = D
     return {"message": "Conversation deleted"}
 
 @app.get("/api/conversations/{conv_id}/messages")
-async def get_conversation_messages(conv_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
+def get_conversation_messages(conv_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
     """Get all messages in a conversation."""
     conv = db.query(database.Conversation).filter_by(id=conv_id, user_id=user.id).first()
     if not conv:
@@ -916,7 +956,7 @@ async def get_conversation_messages(conv_id: str, user = Depends(require_auth), 
 
 
 @app.get("/api/models")
-async def list_models(user=Depends(require_auth), db=Depends(database.get_db)):
+def list_models(user=Depends(require_auth), db=Depends(database.get_db)):
     """The models a request may name, the default model first. A request that names none goes to the default."""
     allowed = allowed_models(db)
     return {"default": allowed[0], "allowed": allowed}
@@ -941,13 +981,10 @@ async def model_server_reachable() -> bool:
 
 
 @app.get("/api/health")
-async def health_check(user=Depends(get_current_user), db=Depends(database.get_db)):
+async def health_check():
     """Health check endpoint, open to everyone. Asks the configured model server, and no other address.
-    The default model is named only to a logged-in caller."""
-    answer = {"status": "healthy", "ollama_connected": await model_server_reachable()}
-    if user:
-        answer["model"] = read_setting(db, "default_model")
-    return answer
+    It uses no database connection, so it answers while every connection is in use. GET /api/models names the models."""
+    return {"status": "healthy", "ollama_connected": await model_server_reachable()}
 
 
 @app.get("/api/telemetry")

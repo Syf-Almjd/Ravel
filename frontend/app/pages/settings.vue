@@ -255,12 +255,11 @@ const testOllamaConnection = async () => {
   isTestingOllama.value = true
   ollamaStatusMsg.value = ''
   try {
-    const data = await $fetch(`${config.public.apiBase}/api/health`, {
-      headers: authHeaders()
-    })
+    const data = await $fetch(`${config.public.apiBase}/api/health`)
+    await fetchModels()
     ollamaStatusSuccess.value = data.ollama_connected === true
     ollamaStatusMsg.value = data.ollama_connected === true
-      ? `✔ The server is connected to Ollama. Its default model: ${data.model || 'unknown'}`
+      ? `✔ The server is connected to Ollama. Its default model: ${models.value.default || 'unknown'}`
       : '⚠️ The server could not reach Ollama.'
   } catch (err) {
     ollamaStatusSuccess.value = false

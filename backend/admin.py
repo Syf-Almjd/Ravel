@@ -31,7 +31,7 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 # ─── System Stats ────────────────────────────────────────────
 
 @router.get("/stats")
-async def get_admin_stats(
+def get_admin_stats(
     user: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
 ):
@@ -85,7 +85,7 @@ async def get_admin_stats(
 # ─── User Management ────────────────────────────────────────
 
 @router.get("/users")
-async def list_users(
+def list_users(
     user: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
 ):
@@ -121,7 +121,7 @@ async def list_users(
 
 
 @router.put("/users/{user_id}/role")
-async def change_user_role(
+def change_user_role(
     user_id: str,
     role: str,
     admin: User = Depends(require_admin),
@@ -144,7 +144,7 @@ async def change_user_role(
 
 
 @router.put("/users/{user_id}/ban")
-async def toggle_ban_user(
+def toggle_ban_user(
     user_id: str,
     admin: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
@@ -165,7 +165,7 @@ async def toggle_ban_user(
 
 
 @router.delete("/users/{user_id}")
-async def delete_user(
+def delete_user(
     user_id: str,
     admin: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
@@ -186,7 +186,7 @@ async def delete_user(
 # ─── All Conversations ──────────────────────────────────────
 
 @router.get("/conversations")
-async def list_all_conversations(
+def list_all_conversations(
     user: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
 ):
@@ -219,7 +219,7 @@ async def list_all_conversations(
 
 
 @router.get("/conversations/{conv_id}")
-async def view_conversation(
+def view_conversation(
     conv_id: str,
     user: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
@@ -258,7 +258,7 @@ async def view_conversation(
 # ─── All Threats ─────────────────────────────────────────────
 
 @router.get("/threats")
-async def list_all_threats(
+def list_all_threats(
     user: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
 ):
@@ -287,7 +287,7 @@ async def list_all_threats(
 # ─── All Requests ────────────────────────────────────────────
 
 @router.get("/requests")
-async def list_all_requests(
+def list_all_requests(
     user: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
 ):
@@ -380,7 +380,7 @@ def allowed_models(db: DBSession) -> list[str]:
 
 
 @router.get("/settings")
-async def get_system_settings(
+def get_system_settings(
     user: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
 ):
@@ -389,7 +389,7 @@ async def get_system_settings(
 
 
 @router.put("/settings")
-async def update_system_settings(
+def update_system_settings(
     body: dict,
     user: User = Depends(require_admin),
     db: DBSession = Depends(get_db),

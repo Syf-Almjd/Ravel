@@ -180,7 +180,7 @@ def _extract_token(request: Request) -> str | None:
     return None
 
 
-async def get_current_user(
+def get_current_user(
     request: Request,
     db: DBSession = Depends(get_db),
 ) -> User | None:
@@ -212,20 +212,20 @@ async def get_current_user(
     return user
 
 
-async def require_auth(
+def require_auth(
     request: Request,
     db: DBSession = Depends(get_db),
 ) -> User:
     """FastAPI dependency — use this to protect a route.
     Returns the authenticated User, or raises 401 if not logged in.
     Usage: `user: User = Depends(require_auth)`"""
-    user = await get_current_user(request, db)
+    user = get_current_user(request, db)
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
     return user
 
 
-async def require_admin(
+def require_admin(
     user: User = Depends(require_auth),
 ) -> User:
     """FastAPI dependency — use this to restrict a route to admins only.
@@ -236,7 +236,7 @@ async def require_admin(
     return user
 
 
-async def limit_model_requests(user: User = Depends(require_auth)) -> User:
+def limit_model_requests(user: User = Depends(require_auth)) -> User:
     """FastAPI dependency for a route that sends a prompt to the model.
     Returns the authenticated User, or raises 429 once a user who is not an admin has sent the limit for the window."""
     if user.role != "admin":
