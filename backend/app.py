@@ -164,6 +164,10 @@ app = FastAPI(
     lifespan=lifespan,
     # A larger body, JSON or upload, is answered 413 before it is read
     max_body_size=config.MAX_BODY_BYTES,
+    # The API's documentation is served only when the deployment turns it on (RAVEL_API_DOCS=true)
+    docs_url="/docs" if config.API_DOCS else None,
+    redoc_url="/redoc" if config.API_DOCS else None,
+    openapi_url="/openapi.json" if config.API_DOCS else None,
 )
 
 app.add_middleware(

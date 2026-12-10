@@ -109,6 +109,9 @@ def body_limit(value: str | None) -> int:
 
 MAX_BODY_BYTES = body_limit(os.environ.get("RAVEL_MAX_BODY_BYTES"))
 
+# The API's own documentation (/docs, /redoc and /openapi.json) is served only when RAVEL_API_DOCS is "true"
+API_DOCS = os.environ.get("RAVEL_API_DOCS", "").strip().lower() == "true"
+
 # ─── Auth & Database ──────────────────────────────────────────
 DATABASE_URL = "sqlite:///data/ravel.db"  # SQLite database file location
 JWT_EXPIRY_HOURS = 24       # How long a login token stays valid (24 hours)
