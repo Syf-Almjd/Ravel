@@ -4,6 +4,7 @@ Handles user registration, login, logout, and profile updates.
 All routes are prefixed with /api/auth.
 """
 
+import logging
 import re  # For email validation regex
 import uuid  # For generating unique user IDs
 from datetime import UTC, datetime
@@ -120,8 +121,10 @@ def ensure_admin(db: DBSession, email: str | None, password: str | None) -> bool
     """Make the admin account the deployment names (RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD), if it isn't there.
 
     This is the only way an account starts as an admin; registering never makes one. An account that already
-    has this email is left as it is. Returns True when the account was made, and False when neither setting is set.
-    Raises ValueError when only one of the two is set, or when they would not pass registration."""
+    has this email is left as it is; when it is not an admin, a warning is logged. Returns True when the account
+    was made, and False when neither setting is set or the account is there.
+    Raises ValueError when only one of the two is set, when they would not pass registration, or when the email
+    belongs to an account that is not an admin and there is no admin, so that the server does not start without one."""
     if not email and not password:
         return False
     if not email or not password:
@@ -131,7 +134,18 @@ def ensure_admin(db: DBSession, email: str | None, password: str | None) -> bool
     valid, message = _validate_password(password)
     if not _validate_email(email) or not valid:
         raise ValueError(f"RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD: {message or 'invalid email address'}")
-    if db.query(User).filter_by(email=email).first():
+    existing = db.query(User).filter_by(email=email).first()
+    if existing:
+        if existing.role != "admin":
+            if not db.query(User).filter_by(role="admin").first():
+                raise ValueError(
+                    "RAVEL_ADMIN_EMAIL names an account that is not an admin, and there is no admin account: "
+                    "set RAVEL_ADMIN_EMAIL to an email no account has, then start the server again"
+                )
+            logging.getLogger("ravel").warning(
+                "RAVEL_ADMIN_EMAIL names an existing account that is not an admin. It is left as it is: "
+                "no account is made an admin from RAVEL_ADMIN_EMAIL."
+            )
         return False
     db.add(User(
         id=str(uuid.uuid4()),

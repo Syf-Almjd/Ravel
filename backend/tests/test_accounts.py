@@ -41,12 +41,31 @@ def test_the_admin_can_log_in_with_the_deployment_password(client, db_session):
     assert resp.json()["user"]["role"] == "admin"
 
 
-def test_an_existing_account_is_left_as_it_is(db_session, regular_user):
+def warnings(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_an_existing_account_that_is_not_an_admin_is_left_as_it_is_with_a_warning(db_session, regular_user, admin_user, caplog):
     user, _ = regular_user
     before = user.password_hash
     assert auth.ensure_admin(db_session, user.email, GOOD) is False
     db_session.refresh(user)
     assert (user.role, user.password_hash) == ("user", before)
+    assert any("RAVEL_ADMIN_EMAIL names an existing account that is not an admin" in w for w in warnings(caplog))
+
+
+def test_an_existing_admin_account_is_left_as_it_is_without_a_warning(db_session, admin_user, caplog):
+    admin, _ = admin_user
+    assert auth.ensure_admin(db_session, admin.email, GOOD) is False
+    assert warnings(caplog) == []
+
+
+def test_an_admin_email_taken_by_an_account_that_is_not_an_admin_stops_the_server_when_there_is_no_admin(db_session, regular_user):
+    user, _ = regular_user
+    with pytest.raises(ValueError, match="RAVEL_ADMIN_EMAIL names an account that is not an admin, and there is no admin"):
+        auth.ensure_admin(db_session, user.email, GOOD)
+    db_session.refresh(user)
+    assert user.role == "user"
 
 
 @pytest.mark.parametrize(("email", "password"), [(None, None), ("", "")])
@@ -110,6 +129,13 @@ def test_the_server_does_not_start_with_one_admin_setting(db_session, monkeypatc
     with pytest.raises(ValueError, match=f"{missing} is not set"):
         start(db_session, monkeypatch, **{name: value})
     assert db_session.query(User).count() == 0
+
+
+def test_the_server_does_not_start_when_someone_else_registered_the_admin_email_first(db_session, regular_user, monkeypatch):
+    user, _ = regular_user
+    with pytest.raises(ValueError, match="RAVEL_ADMIN_EMAIL"):
+        start(db_session, monkeypatch, RAVEL_ADMIN_EMAIL=user.email, RAVEL_ADMIN_PASSWORD=GOOD)
+    assert db_session.query(User).filter_by(role="admin").count() == 0
 
 
 @pytest.mark.parametrize("password", ["", "1234567", "é" * 37, "p" * 73])
