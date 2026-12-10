@@ -87,5 +87,12 @@ def test_a_link_that_stays_inside_the_build_is_served(client, build):
     assert client.get("/icon-link.ico").text == "icon"
 
 
+def test_a_build_directory_reached_through_a_link_is_served(client, build, monkeypatch):
+    os.symlink(build, build.parent / "current")
+    monkeypatch.setattr(sys.modules["app"], "nuxt_output_path", str(build.parent / "current"))
+    assert client.get("/favicon.ico").text == "icon"
+    assert SECRET not in client.get("/%2e%2e/private.txt").text
+
+
 def test_a_directory_of_the_build_gets_the_index(client, build):
     assert client.get("/sub").text == "<html>index</html>"
