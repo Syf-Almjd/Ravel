@@ -70,9 +70,17 @@ def _hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(12)).decode("utf-8")
 
 
+MAX_PASSWORD_BYTES = 72  # bcrypt reads no more than this
+
+
 def _verify_password(password: str, hashed: str) -> bool:
-    """Check if a plain password matches the stored hash. Returns True if correct."""
-    return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
+    """Check if a plain password matches the stored hash. Returns True if correct.
+
+    A password over 72 bytes is refused at registration, so it is never correct and is not passed to bcrypt."""
+    candidate = password.encode("utf-8")
+    if len(candidate) > MAX_PASSWORD_BYTES:
+        return False
+    return bcrypt.checkpw(candidate, hashed.encode("utf-8"))
 
 
 def _validate_email(email: str) -> bool:
@@ -82,10 +90,53 @@ def _validate_email(email: str) -> bool:
 
 
 def _validate_password(password: str) -> tuple[bool, str]:
-    """Check if a password meets minimum requirements. Returns (is_valid, error_message)."""
-    if len(password) < 6:
-        return False, "Password must be at least 6 characters"
+    """Check if a password meets the requirements. Returns (is_valid, error_message).
+
+    bcrypt reads the first 72 bytes of a password, so a longer one is refused instead of being cut short."""
+    if len(password) < 8:
+        return False, "Password must be at least 8 characters"
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        return False, "Password must be at most 72 bytes"
     return True, ""
+
+
+# What a login for an unknown email is checked against, so that it takes as long as one for a known email.
+_NO_ACCOUNT_HASH = bcrypt.hashpw(b"no account", bcrypt.gensalt(12)).decode("utf-8")
+
+
+def client_address(request: Request) -> str:
+    """The address the request came from, as the server (or the proxy it trusts) reports it."""
+    return request.client.host if request.client else "unknown"
+
+
+def ensure_admin(db: DBSession, email: str | None, password: str | None) -> bool:
+    """Make the admin account the deployment names (RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD), if it isn't there.
+
+    This is the only way an account starts as an admin; registering never makes one. An account that already
+    has this email is left as it is. Returns True when the account was made, and False when neither setting is set.
+    Raises ValueError when only one of the two is set, or when they would not pass registration."""
+    if not email and not password:
+        return False
+    if not email or not password:
+        missing = "RAVEL_ADMIN_PASSWORD" if email else "RAVEL_ADMIN_EMAIL"
+        raise ValueError(f"{missing} is not set: set both RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD, or neither")
+    email = email.lower().strip()
+    valid, message = _validate_password(password)
+    if not _validate_email(email) or not valid:
+        raise ValueError(f"RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD: {message or 'invalid email address'}")
+    if db.query(User).filter_by(email=email).first():
+        return False
+    db.add(User(
+        id=str(uuid.uuid4()),
+        email=email,
+        password_hash=_hash_password(password),
+        display_name="Admin",
+        role="admin",
+        avatar_initials="A",
+        created_at=datetime.now(UTC),
+    ))
+    db.commit()
+    return True
 
 
 def _user_to_response(user: User) -> UserResponse:
@@ -106,10 +157,9 @@ def _user_to_response(user: User) -> UserResponse:
 
 @router.post("/register", response_model=AuthResponse)
 async def register(body: RegisterRequest, request: Request, db: DBSession = Depends(get_db)):
-    """Create a new account. The very first user automatically becomes admin."""
-    # Prevent spam — limit how many registrations per IP
-    client_ip = request.client.host if request.client else "unknown"
-    check_rate_limit(client_ip)
+    """Create a new account, always with the role "user". The admin account comes from the deployment."""
+    # Prevent spam — limit how many registrations per address
+    check_rate_limit(client_address(request))
 
     # Make sure the email looks valid
     if not _validate_email(body.email):
@@ -129,10 +179,6 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
     if existing:
         raise HTTPException(409, "An account with this email already exists")
 
-    # Special rule: the very first user to register becomes admin automatically
-    user_count = db.query(User).count()
-    role = "admin" if user_count == 0 else "user"
-
     # Build the user object
     display_name = body.display_name.strip()
     # Generate avatar initials from first letters of first/last name (e.g. "Saif Al" → "SA")
@@ -143,7 +189,7 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
         email=body.email.lower().strip(),
         password_hash=_hash_password(body.password),  # Never store plain passwords!
         display_name=display_name,
-        role=role,
+        role="user",
         avatar_initials=initials[:2],
         created_at=datetime.now(UTC),
         last_login=datetime.now(UTC),
@@ -169,17 +215,17 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
 @router.post("/login", response_model=AuthResponse)
 async def login(body: LoginRequest, request: Request, db: DBSession = Depends(get_db)):
     """Authenticate with email and password. Returns a JWT token on success."""
-    client_ip = request.client.host if request.client else "unknown"
-    check_rate_limit(client_ip)  # Prevent brute force attacks
+    # Limit the attempts made from one address, and the attempts made on one account from anywhere
+    email = body.email.lower().strip()
+    check_rate_limit(client_address(request))
+    check_rate_limit(f"account:{email}")
 
-    # Look up the user by email
-    user = db.query(User).filter_by(email=body.email.lower().strip()).first()
-    if not user:
+    # Look up the user by email, and check the password against the stored hash.
+    # An unknown email is checked against a stand-in hash, so that both answers take the same time.
+    user = db.query(User).filter_by(email=email).first()
+    password_ok = _verify_password(body.password, user.password_hash if user else _NO_ACCOUNT_HASH)
+    if not user or not password_ok:
         raise HTTPException(401, "Invalid email or password")  # Vague message to avoid leaking info
-
-    # Check if the password matches the stored hash
-    if not _verify_password(body.password, user.password_hash):
-        raise HTTPException(401, "Invalid email or password")
 
     # Check if the account was suspended by an admin
     if not user.is_active:

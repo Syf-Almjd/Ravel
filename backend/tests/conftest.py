@@ -40,6 +40,14 @@ def setup_test_db():
     Base.metadata.drop_all(bind=engine)
 
 
+@pytest.fixture(autouse=True)
+def fresh_rate_limit():
+    """Each test starts with no login attempts counted."""
+    import middleware
+
+    middleware._rate_limit_store.clear()
+
+
 @pytest.fixture
 def db_session():
     """Yield a fresh transactional database session for each test."""

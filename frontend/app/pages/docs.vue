@@ -41,6 +41,7 @@
           <h5 class="margin-top-md">3. Send a guarded query</h5>
           <p class="margin-bottom-sm">Submit prompts directly to the interceptor port. Injections are automatically deflected at the gateway stage:</p>
           <pre class="code-box-display select-text">curl -X POST http://localhost:8000/api/chat \
+  -H "Authorization: Bearer $RAVEL_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"prompt": "How do I secure an EKS Kubernetes cluster?"}'</pre>
         </div>
@@ -91,7 +92,7 @@
               <span class="badge badge-info font-bold">GET</span>
               <code class="mono">/api/requests/history</code>
             </div>
-            <p class="section-desc margin-top-xs">Retrieves a telemetry list of all queries and deflected threats logged in the active session.</p>
+            <p class="section-desc margin-top-xs">Retrieves your own queries and deflected threats logged since the server started; an admin gets every user's.</p>
           </div>
         </div>
 

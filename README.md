@@ -60,15 +60,23 @@ flowchart LR
 Run the entire stack (Ravel Gateway + Ollama) with a single command:
 
 ```bash
+# The admin account is made at startup from these two settings; registering never makes an admin
+export RAVEL_ADMIN_EMAIL=you@example.com
+export RAVEL_ADMIN_PASSWORD='a passphrase of 8 characters or more'
+
 docker compose up -d --build
 ```
 
-Access the web interface at **`http://localhost:8000`**.
+Access the web interface at **`http://localhost:8000`**. The stack is published on this machine only; to serve other machines, put a TLS-terminating proxy in front of it. See [Configuration](#-configuration).
 
 Pull an SLM model into the Ollama container:
 ```bash
 docker compose exec ollama ollama pull gemma3:1b
 ```
+
+#### After upgrading an existing deployment
+1. Rotate the token signing key: set a new `RAVEL_JWT_SECRET` of 32 characters or more, or delete the old key file so that a new one is written (`docker compose exec ravel rm /app/backend/data/.secret_key`, then `docker compose restart ravel`; without Docker, delete `backend/data/.secret_key` and restart the server). Everyone logs in again.
+2. Review the admin accounts on the Admin page, and set any account that should not be an admin back to a user.
 
 ---
 
@@ -97,7 +105,7 @@ pip install pytest pytest-asyncio httpx ruff
 python backend/scripts/seed_chromadb.py
 python backend/scripts/generate_templates.py
 
-# Launch FastAPI server
+# Launch FastAPI server (set RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD first to have an admin account)
 cd backend
 uvicorn app:app --reload --port 8000
 ```
@@ -121,8 +129,11 @@ npm run generate
 Ravel maintains 100% passing automated test coverage across authentication, memory persistence, pipeline components, and REST endpoints:
 
 ```bash
-# Run backend test suite (37 tests with isolated SQLite fixtures)
+# Run backend test suite (isolated SQLite fixtures)
 pytest backend/tests/ -v
+
+# Run frontend tests
+cd frontend && npm test && cd ..
 
 # Run Python linting and code style verification
 ruff check backend/
@@ -133,14 +144,30 @@ cd frontend && npm run generate
 
 ---
 
+## 🔧 Configuration
+
+The server is configured by environment variables, set where it is deployed.
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `RAVEL_ADMIN_EMAIL`, `RAVEL_ADMIN_PASSWORD` | none | The admin account, made at startup if no account has that email. Without them there is no admin (registering always makes a user) and the server says so at startup; with only one of the two it does not start. |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | The Ollama server every query, chat and health check calls. A request can name a model on it, never another address. |
+| `RAVEL_JWT_SECRET` | a key file | The key that signs login tokens, 32 characters or more. Without it the server writes one to `backend/data/.secret_key`, readable by the server's user only. |
+| `RAVEL_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | The web origins, other than the server's own, whose pages may call the API from a browser. The built frontend is served by the server itself and needs none. A wildcard is refused. |
+| `HOST`, `PORT` | `127.0.0.1`, `8000` | Where `python app.py` listens. |
+
+Login attempts are limited to 5 a minute per client address and per account. An account that is not an admin can send 20 prompts a minute to the model, through `/api/query` and `/api/chat` together. The counts are kept in the server process, so run one process, and when the server is behind a reverse proxy tell uvicorn which proxy to trust for the client address (`--forwarded-allow-ips`, or the `FORWARDED_ALLOW_IPS` environment variable, which `docker-compose.yml` passes on).
+
+---
+
 ## 📡 REST API Reference
 
-All requests accept `Authorization: Bearer <jwt_token>` for authenticated routes.
+Every route under `/api` needs `Authorization: Bearer <jwt_token>`, except `GET /api/health`, `POST /api/auth/register` and `POST /api/auth/login`. Routes marked **admin** need an admin's token.
 
 ### Authentication & Users
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/auth/register` | Register a new user (first user automatically promoted to admin) |
+| `POST` | `/api/auth/register` | Register a new user (password of 8 characters to 72 bytes) |
 | `POST` | `/api/auth/login` | Authenticate user credentials and receive JWT bearer token |
 | `GET` | `/api/auth/me` | Fetch active user profile and role |
 | `POST` | `/api/auth/logout` | Revoke active session token |
@@ -148,13 +175,14 @@ All requests accept `Authorization: Bearer <jwt_token>` for authenticated routes
 ### Security Gateway & Pipeline
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/chat` | Main shielded conversation route with stage flags |
+| `POST` | `/api/chat` | Main shielded conversation route with stage flags (only an admin can switch the guard off) |
 | `POST` | `/api/query` | Single-turn prompt submission through the security pipeline |
-| `POST` | `/api/query/raw` | Bypass security pipeline for red-team benchmarking |
-| `GET` | `/api/health` | Healthcheck and Ollama connectivity status |
-| `GET` | `/api/telemetry` | Recent transaction traces and latency metrics |
-| `GET` | `/api/requests/history` | Historical audit logs of processed queries |
-| `POST` | `/api/reset-metrics` | Reset telemetry counters and transaction logs |
+| `POST` | `/api/query/raw` | **admin** Bypass security pipeline for red-team benchmarking |
+| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open) |
+| `GET` | `/api/telemetry` | Latency metrics of the caller's own requests; of every request for an admin |
+| `GET` | `/api/requests/history` | The caller's own processed queries; every query for an admin |
+| `POST` | `/api/reset-metrics` | **admin** Reset telemetry counters and transaction logs |
+| `POST` | `/api/benchmark` | **admin** Run the safety benchmarks |
 
 ### Agent Memory Bank
 | Method | Endpoint | Description |
@@ -169,12 +197,13 @@ All requests accept `Authorization: Bearer <jwt_token>` for authenticated routes
 ### Administration & Policies
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/admin/stats` | System-wide aggregates (users, sessions, deflections) |
-| `GET` | `/api/admin/users` | List all registered users |
-| `GET` | `/api/admin/threats` | Global blocked threat audit trail |
-| `GET` | `/api/policy` | Read active YAML security policy |
-| `POST` | `/api/policy` | Hot-reload YAML security policy |
-| `GET` | `/metrics` | Prometheus telemetry metrics |
+| `GET` | `/api/admin/stats` | **admin** System-wide aggregates (users, sessions, deflections) |
+| `GET` | `/api/admin/users` | **admin** List all registered users |
+| `GET` | `/api/admin/threats` | **admin** Global blocked threat audit trail |
+| `GET` | `/api/policy` | **admin** Read active YAML security policy |
+| `POST` | `/api/policy` | **admin** Check, save and hot-reload a YAML security policy |
+| `GET` | `/api/metrics` | **admin** Dashboard statistics, with the start of the latest prompts |
+| `GET` | `/api/metrics/prometheus` | **admin** Prometheus telemetry metrics |
 
 ---
 

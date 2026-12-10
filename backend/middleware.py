@@ -14,6 +14,7 @@ import jwt  # PyJWT — JSON Web Token library for creating/verifying tokens
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session as DBSession
 
+import config
 from database import Session as SessionModel
 from database import User, get_db
 
@@ -21,25 +22,41 @@ from database import User, get_db
 # JWT tokens are how we keep users logged in without storing passwords in cookies.
 
 JWT_ALGORITHM = "HS256"       # HMAC-SHA256 (standard signing algorithm)
-JWT_EXPIRY_HOURS = 24          # Tokens expire after 24 hours
+MIN_SECRET_CHARS = 32
 
-# The secret key is used to sign tokens — if someone gets it, they can forge tokens.
-# We auto-generate it on first run and save it to a file so it survives restarts.
+# The secret key signs tokens: whoever has it can sign a token for any account.
+# It comes from the RAVEL_JWT_SECRET environment variable, or from a file that only the server's user can read,
+# written on first run so that it survives restarts.
 SECRET_KEY_PATH = os.path.join(os.path.dirname(__file__), "data", ".secret_key")
 
-def _load_or_create_secret():
-    """Load the signing secret from file, or generate a new one if it doesn't exist."""
-    os.makedirs(os.path.dirname(SECRET_KEY_PATH), exist_ok=True)
-    if os.path.exists(SECRET_KEY_PATH):
-        with open(SECRET_KEY_PATH) as f:
-            return f.read().strip()
-    # First run — generate a random 64-character hex string as the secret
-    secret = secrets.token_hex(32)
-    with open(SECRET_KEY_PATH, "w") as f:
-        f.write(secret)
+
+def load_or_create_secret(path: str = SECRET_KEY_PATH, environ=os.environ) -> str:
+    """The signing secret: from the environment, else from the key file, which is created if it isn't there.
+
+    The key file is created readable and writable by its owner only, and an existing key file is set to the same.
+    A secret shorter than 32 characters stops the server instead of signing with it."""
+    secret = environ.get("RAVEL_JWT_SECRET")
+    if secret is None:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            os.chmod(path, 0o600)
+            with open(path) as f:
+                secret = f.read().strip()
+        else:
+            secret = secrets.token_hex(32)
+            with os.fdopen(descriptor, "w") as f:
+                f.write(secret)
+    if len(secret) < MIN_SECRET_CHARS:
+        raise ValueError(
+            "the token signing secret must be at least 32 characters: "
+            f"set RAVEL_JWT_SECRET, or delete {path} so that a new one is written"
+        )
     return secret
 
-JWT_SECRET = _load_or_create_secret()
+
+JWT_SECRET = load_or_create_secret()
 
 
 # ─── JWT Token Operations ────────────────────────────────────
@@ -49,7 +66,7 @@ def create_jwt(user_id: str, role: str) -> tuple[str, str, datetime]:
     Returns (token_string, unique_token_id, expiry_datetime)."""
     jti = str(uuid.uuid4())  # Unique ID for this token (used for revocation)
     now = datetime.now(UTC)
-    exp = now + timedelta(hours=JWT_EXPIRY_HOURS)
+    exp = now + timedelta(hours=config.JWT_EXPIRY_HOURS)
     payload = {
         "sub": user_id,       # "subject" — who this token belongs to
         "role": role,          # Their role (admin/user) — checked by require_admin
@@ -65,8 +82,9 @@ def decode_jwt(token: str) -> dict:
     """Decode and verify a JWT token. Returns the payload dict.
     Raises HTTP 401 if token is expired or tampered with."""
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-        return payload
+        return jwt.decode(
+            token, JWT_SECRET, algorithms=[JWT_ALGORITHM], options={"require": ["exp", "sub", "jti"]}
+        )
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
@@ -74,47 +92,44 @@ def decode_jwt(token: str) -> dict:
 
 
 # ─── Rate Limiter ────────────────────────────────────────────
-# Prevents brute force attacks by limiting how many login attempts per IP.
+# Limits how many login attempts are made per client address and per account,
+# and how many prompts each account sends to the model.
+# The counts live in this process: run one server process, or put a shared limiter in front of several.
 
-_rate_limit_store: dict[str, list[float]] = {}  # IP → list of timestamps
-RATE_LIMIT_MAX = 5       # Max 5 attempts per window
+_rate_limit_store: dict[str, list[float]] = {}  # key (an address or an account) → times of its attempts
+RATE_LIMIT_MAX = 5       # Max 5 login attempts per window
 RATE_LIMIT_WINDOW = 60   # Within 60 seconds
+RATE_LIMIT_KEYS = 10_000  # Above this many keys, the ones whose window has passed are dropped
+MODEL_REQUEST_LIMIT = 20  # Prompts an account may send to the model per window; an admin is not limited
+LOGIN_LIMITED = "Too many authentication attempts. Try again in 60 seconds."
 
-def check_rate_limit(ip: str):
-    """Check if this IP has made too many requests recently. Raises 429 if limit exceeded."""
+def check_rate_limit(key: str, limit: int = RATE_LIMIT_MAX, detail: str = LOGIN_LIMITED):
+    """Count an attempt for this key. Raises 429 once the key has made `limit` attempts in the window."""
     now = time.time()
-    if ip not in _rate_limit_store:
-        _rate_limit_store[ip] = []
+    if len(_rate_limit_store) >= RATE_LIMIT_KEYS:
+        for old in [k for k, times in _rate_limit_store.items() if now - times[-1] >= RATE_LIMIT_WINDOW]:
+            del _rate_limit_store[old]
 
-    # Remove timestamps older than our window (keep only recent attempts)
-    _rate_limit_store[ip] = [t for t in _rate_limit_store[ip] if now - t < RATE_LIMIT_WINDOW]
-
-    # If they've hit the limit, block them
-    if len(_rate_limit_store[ip]) >= RATE_LIMIT_MAX:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many authentication attempts. Try again in 60 seconds."
-        )
+    # Keep only the attempts inside the window
+    recent = [t for t in _rate_limit_store.get(key, ()) if now - t < RATE_LIMIT_WINDOW]
+    if len(recent) >= limit:
+        raise HTTPException(status_code=429, detail=detail)
 
     # Record this attempt
-    _rate_limit_store[ip].append(now)
+    recent.append(now)
+    _rate_limit_store[key] = recent
 
 
 # ─── FastAPI Dependencies ────────────────────────────────────
 # These are used as `Depends()` in route handlers to enforce auth.
 
 def _extract_token(request: Request) -> str | None:
-    """Pull the JWT from the Authorization header or a cookie."""
-    # Check Authorization header first (standard API approach)
+    """Pull the JWT from the Authorization header, the only place it is read from.
+
+    A browser never attaches that header by itself, so a page on another site can't act as a logged-in user."""
     auth_header = request.headers.get("Authorization")
     if auth_header and auth_header.startswith("Bearer "):
         return auth_header[7:]  # Strip "Bearer " to get just the token
-
-    # Fallback: check cookie (for browser-based sessions)
-    token = request.cookies.get("ravel_token")
-    if token:
-        return token
-
     return None
 
 
@@ -134,14 +149,11 @@ async def get_current_user(
     except HTTPException:
         return None
 
-    user_id = payload.get("sub")
-    jti = payload.get("jti")
-    if not user_id:
-        return None
+    user_id = payload["sub"]
 
-    # Check if this token was revoked (e.g. user logged out)
-    session = db.query(SessionModel).filter_by(token_jti=jti).first()
-    if session and session.revoked:
+    # A token counts only while its session is on record for this user and not revoked (e.g. by logging out)
+    session = db.query(SessionModel).filter_by(token_jti=payload["jti"]).first()
+    if not session or session.revoked or session.user_id != user_id:
         return None
 
     # Look up the user and make sure they're not banned
@@ -173,4 +185,12 @@ async def require_admin(
     Usage: `user: User = Depends(require_admin)`"""
     if user.role != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
+async def limit_model_requests(user: User = Depends(require_auth)) -> User:
+    """FastAPI dependency for a route that sends a prompt to the model.
+    Returns the authenticated User, or raises 429 once a user who is not an admin has sent the limit for the window."""
+    if user.role != "admin":
+        check_rate_limit(f"model:{user.id}", MODEL_REQUEST_LIMIT, "Too many requests. Try again in 60 seconds.")
     return user

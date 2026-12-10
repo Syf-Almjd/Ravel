@@ -165,7 +165,6 @@
 <script setup>
 import { ref, onMounted, watch, nextTick, computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { marked } from 'marked'
 
 const route = useRoute()
 const config = useRuntimeConfig()
@@ -281,7 +280,6 @@ const handleFormSubmit = async () => {
     const settings = localStorage.getItem('ravel_settings')
     const parsedSettings = settings ? JSON.parse(settings) : {}
     const modelName = parsedSettings.selectedModel || 'gemma3:1b'
-    const endpoint = parsedSettings.ollamaEndpoint || 'http://localhost:11434'
 
     const postBody = {
       prompt: text,
@@ -291,7 +289,6 @@ const handleFormSubmit = async () => {
       enable_ease: sharedConfig.value.raw_mode ? false : sharedConfig.value.enable_ease,
       enable_drag: sharedConfig.value.raw_mode ? false : sharedConfig.value.enable_drag,
       enable_dola: sharedConfig.value.raw_mode ? false : sharedConfig.value.enable_dola,
-      ollama_endpoint: endpoint,
       model_name: modelName
     }
 
@@ -332,7 +329,7 @@ const handleFormSubmit = async () => {
     messages.value.push({
       id: 'msg_error_' + Math.random().toString(36).substring(2, 9),
       sender: 'assistant',
-      text: `Gateway Interception Error: ${err.message || 'Check connection to backend server.'}`,
+      text: `Gateway Interception Error: ${err.data?.detail || err.message || 'Check connection to backend server.'}`,
       metrics: { blocked: true, total_latency_ms: 0, ttft_ms: 0, ris_score: 0, guard_slm_ms: 0 },
       timestamp: new Date().toISOString()
     })
@@ -342,10 +339,8 @@ const handleFormSubmit = async () => {
   }
 }
 
-const parseMarkdown = (text) => {
-  if (!text) return ''
-  return marked.parse(String(text))
-}
+// Messages are rendered by app/utils/markdown.js, which lets nothing in a message become markup of its own
+const parseMarkdown = (text) => renderMarkdown(text)
 
 const formatMsgTime = (ts) => {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })

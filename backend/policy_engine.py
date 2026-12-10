@@ -65,10 +65,46 @@ def load_policy_yaml() -> str:
     with open(POLICY_FILE_PATH) as f:
         return f.read()
 
+# Each setting the policy can change: its section and key, the config constant it sets, its type and its range
+SETTINGS = (
+    ("guard_slm", "threat_threshold", "GUARD_CONFIDENCE_THRESHOLD", float, 0, 1),
+    ("ease_routing", "trigger_complexity_threshold", "EASE_COT_THRESHOLD", float, 0, 1),
+    ("drag_rag", "similarity_k", "RAG_TOP_K", int, 1, 50),
+    ("drag_rag", "confidence_cutoff", "RAG_MIN_RELEVANCE", float, 0, 1),
+    ("dola_decoding", "hallucination_penalty", "DOLA_HALLUCINATION_RATIO", float, 0, 1),
+)
+
+
+def parse_policy(yaml_content: str) -> dict:
+    """Parse a YAML policy and check every setting it holds. Raises ValueError for one that can't be applied."""
+    try:
+        parsed = yaml.safe_load(yaml_content)
+    except yaml.YAMLError as e:
+        raise ValueError(str(e)) from e
+    if parsed is None:
+        return {}
+    if not isinstance(parsed, dict):
+        raise ValueError("the policy must be a mapping of sections")
+    for section, key, _, kind, low, high in SETTINGS:
+        values = parsed.get(section)
+        if values is None:
+            continue
+        if not isinstance(values, dict):
+            raise ValueError(f"{section} must be a mapping of settings")
+        if key not in values:
+            continue
+        value = values[key]
+        # A whole number is a number too; true and false are not, and NaN is inside no range
+        is_number = type(value) is int or (kind is float and type(value) is float)
+        if not is_number or not low <= value <= high:
+            what = "a whole number" if kind is int else "a number"
+            raise ValueError(f"{section}.{key} must be {what} from {low} to {high}")
+    return parsed
+
+
 def save_policy_yaml(yaml_content: str):
-    """Save raw YAML content and apply changes to runtime config."""
-    # Validate YAML parsing first
-    parsed = yaml.safe_load(yaml_content)
+    """Check a YAML policy, then save it and apply it. A policy that fails the check changes nothing."""
+    parsed = parse_policy(yaml_content)
     # Save to file
     os.makedirs(os.path.dirname(POLICY_FILE_PATH), exist_ok=True)
     with open(POLICY_FILE_PATH, "w") as f:
@@ -78,38 +114,16 @@ def save_policy_yaml(yaml_content: str):
     return parsed
 
 def apply_policy_to_runtime(parsed_policy: dict):
-    """Dynamically update config.py constants from parsed policy dict."""
-    if not parsed_policy:
-        return
-
-    # 1. Guard SLM settings
-    guard_cfg = parsed_policy.get("guard_slm", {})
-    if "threat_threshold" in guard_cfg:
-        config.GUARD_CONFIDENCE_THRESHOLD = float(guard_cfg["threat_threshold"])
-
-    # 2. EASE Routing settings
-    ease_cfg = parsed_policy.get("ease_routing", {})
-    if "trigger_complexity_threshold" in ease_cfg:
-        config.EASE_COT_THRESHOLD = float(ease_cfg["trigger_complexity_threshold"])
-
-    # 3. DRAG RAG settings
-    drag_cfg = parsed_policy.get("drag_rag", {})
-    if "similarity_k" in drag_cfg:
-        config.RAG_TOP_K = int(drag_cfg["similarity_k"])
-    if "confidence_cutoff" in drag_cfg:
-        config.RAG_MIN_RELEVANCE = float(drag_cfg["confidence_cutoff"])
-
-    # 4. DoLa Decoding settings
-    dola_cfg = parsed_policy.get("dola_decoding", {})
-    if "hallucination_penalty" in dola_cfg:
-        config.DOLA_HALLUCINATION_RATIO = float(dola_cfg["hallucination_penalty"])
+    """Dynamically update config.py constants from a parsed policy dict."""
+    for section, key, constant, kind, _, _ in SETTINGS:
+        values = (parsed_policy or {}).get(section) or {}
+        if key in values:
+            setattr(config, constant, kind(values[key]))
 
 def init_policy():
-    """Initial loading of policy on application startup."""
+    """Initial loading of policy on application startup. A policy file that fails the check is not applied."""
     try:
-        raw_yaml = load_policy_yaml()
-        parsed = yaml.safe_load(raw_yaml)
-        apply_policy_to_runtime(parsed)
+        apply_policy_to_runtime(parse_policy(load_policy_yaml()))
         print("Dynamic security policy loaded and applied.")
     except Exception as e:
         print(f"Error loading security policy: {e}")

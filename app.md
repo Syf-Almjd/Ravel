@@ -317,8 +317,8 @@ pipeline.add("ris", RISScorer())
 
 | Endpoint | Method | Purpose | Auth |
 |----------|--------|---------|------|
-| `/api/query` | POST | Run full pipeline | No |
-| `/api/query/raw` | POST | Bypass pipeline (benchmarking) | No |
+| `/api/query` | POST | Run full pipeline | Yes |
+| `/api/query/raw` | POST | Bypass pipeline (benchmarking) | Admin |
 | `/api/chat` | POST | Chat with templates + memories | Yes |
 | `/api/conversations` | GET/POST/DELETE | Manage chat conversations | Yes |
 | `/api/conversations/{id}/messages` | GET | Get conversation messages | Yes |
@@ -326,16 +326,17 @@ pipeline.add("ris", RISScorer())
 | `/api/memories` | GET/POST/PUT/DELETE | Manage agent memories | Yes |
 | `/api/memories/export` | GET | Export memories as Markdown | Yes |
 | `/api/memories/import` | POST | Import memories from Markdown | Yes |
-| `/api/metrics` | GET | Dashboard statistics | No |
-| `/api/metrics/prometheus` | GET | Prometheus metrics | No |
-| `/api/policy` | GET/POST | View/update security policy (YAML) | No |
-| `/api/benchmark` | POST | Run pipeline benchmarks | No |
+| `/api/metrics` | GET | Dashboard statistics and the latest prompts | Admin |
+| `/api/metrics/prometheus` | GET | Prometheus metrics | Admin |
+| `/api/policy` | GET/POST | View/update security policy (YAML) | Admin |
+| `/api/benchmark` | POST | Run pipeline benchmarks | Admin |
+| `/api/reset`, `/api/reset-metrics` | POST | Reset telemetry and request history | Admin |
 | `/api/health` | GET | Health check + Ollama connectivity | No |
-| `/api/telemetry` | GET | Raw telemetry data | No |
-| `/api/requests/history` | GET | Request history log | No |
+| `/api/telemetry` | GET | Telemetry of the caller's requests (all requests for an admin) | Yes |
+| `/api/requests/history` | GET | The caller's request history (all requests for an admin) | Yes |
 
 **Lifespan Events:**
-- On startup: Initialize database, seed built-in templates from `templates.json`, load security policy from YAML
+- On startup: Initialize database, seed built-in templates from `templates.json`, make the admin account named by `RAVEL_ADMIN_EMAIL` and `RAVEL_ADMIN_PASSWORD` if it isn't there, load security policy from YAML
 - On shutdown: Close HTTP client connections
 
 ### `admin.py` — Admin Endpoints (~139 lines)

@@ -20,7 +20,7 @@ Architecture:
   └──────────────────────────────────────────────────────┘
 
 Key API Endpoints:
-  POST /api/query     — Run a query through the full pipeline (public)
+  POST /api/query     — Run a query through the full pipeline
   POST /api/chat      — Authenticated chat with memories & templates
   GET  /api/templates — List agent persona templates
   GET  /api/memories  — List user memories
@@ -36,9 +36,11 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 
 import json
+import logging
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -47,6 +49,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import func
 
+import auth
 import config
 
 # Auth, DB, Admin and Memory Imports
@@ -55,7 +58,7 @@ import memory as memory_sys
 import policy_engine
 from admin import router as admin_router
 from auth import router as auth_router
-from middleware import require_auth
+from middleware import limit_model_requests, require_admin, require_auth
 from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
 from pipeline.ease import EASERouter
@@ -85,9 +88,9 @@ pipeline.add("dola", DoLaDecoder())
 pipeline.add("ris", RISScorer())
 
 
-# In-memory metrics storage for telemetry and request history
-telemetry_data = []
-request_history = []
+# In-memory telemetry and request history, each entry kept with the id of the user it belongs to
+telemetry_data: list[tuple[str, dict]] = []
+request_history: list[tuple[str, dict]] = []
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -128,6 +131,19 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
+    # 3. Make the admin account the deployment names, if it isn't there yet
+    db = database.SessionLocal()
+    try:
+        admin_email, admin_password = os.environ.get("RAVEL_ADMIN_EMAIL"), os.environ.get("RAVEL_ADMIN_PASSWORD")
+        if auth.ensure_admin(db, admin_email, admin_password):
+            print("  Admin account created from RAVEL_ADMIN_EMAIL.")
+        elif not admin_email and not admin_password:
+            logging.getLogger("ravel").warning(
+                "RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD are not set, so no admin account is made at startup."
+            )
+    finally:
+        db.close()
+
     policy_engine.init_policy()
     print(f"  SLM Backend:  {config.OLLAMA_BASE_URL}")
     print(f"  Model:        {config.MODEL_NAME}")
@@ -149,10 +165,10 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=config.CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 # Register routers
@@ -167,7 +183,6 @@ app.include_router(admin_router)
 class QueryRequest(BaseModel):
     query: str
     bypass_guard: bool = False  # For benchmarking: skip safety layers
-    ollama_endpoint: str | None = None
     model_name: str | None = None
 
 
@@ -179,7 +194,6 @@ class ChatRequest(BaseModel):
     enable_ease: bool = True
     enable_drag: bool = True
     enable_dola: bool = True
-    ollama_endpoint: str | None = None
     model_name: str | None = None
 
 
@@ -194,7 +208,7 @@ class TemplateCreateRequest(BaseModel):
 
 
 class MemoryCreateRequest(BaseModel):
-    memory_type: str  # fact, preference, instruction, correction, context
+    memory_type: str  # one of memory_sys.MEMORY_TYPES
     content: str
     template_id: str | None = None
     importance: float = 0.5
@@ -218,16 +232,18 @@ class BenchmarkRequest(BaseModel):
 
 # ─── API Routes ──────────────────────────────────────────────
 
-def append_to_history(req_prompt: str, res_text: str, metrics: dict, token_stats: list | None = None):
+def append_to_history(
+    user_id: str, req_prompt: str, res_text: str, metrics: dict, token_stats: list | None = None
+):
     """Helper to keep telemetry and request history logs updated."""
-    telemetry_data.append(metrics)
-    request_history.append({
+    telemetry_data.append((user_id, metrics))
+    request_history.append((user_id, {
         "timestamp": time.time() * 1000,
         "prompt": req_prompt,
         "response": res_text,
         "metrics": metrics,
         "token_stats": token_stats or []
-    })
+    }))
 
     if len(telemetry_data) > 500:
         telemetry_data.pop(0)
@@ -235,8 +251,13 @@ def append_to_history(req_prompt: str, res_text: str, metrics: dict, token_stats
         request_history.pop(0)
 
 
+def visible_to(user: database.User, entries: list[tuple[str, dict]]) -> list[dict]:
+    """A user's own entries; every entry for an admin."""
+    return [entry for owner, entry in entries if user.role == "admin" or owner == user.id]
+
+
 @app.post("/api/query")
-async def process_query(req: QueryRequest):
+async def process_query(req: QueryRequest, user: database.User = Depends(limit_model_requests)):
     """
     Main inference endpoint.
     Runs the query through the full 6-step safety pipeline.
@@ -247,10 +268,7 @@ async def process_query(req: QueryRequest):
             content={"error": "Query cannot be empty"},
         )
 
-    pipeline_config = {
-        "ollama_endpoint": req.ollama_endpoint,
-        "model_name": req.model_name
-    }
+    pipeline_config = {"model_name": req.model_name}
     ctx = await pipeline.run(req.query, config=pipeline_config)
     record_query(ctx)
     res = ctx.to_response()
@@ -278,21 +296,20 @@ async def process_query(req: QueryRequest):
         "applied_cot": res["route"] == "COT",
         "blocked": res["blocked"]
     }
-    append_to_history(req.query, res["response"], metrics)
+    append_to_history(user.id, req.query, res["response"], metrics)
 
     return res
 
 
 @app.post("/api/query/raw")
-async def process_query_raw(req: QueryRequest):
+async def process_query_raw(req: QueryRequest, user: database.User = Depends(require_admin)):
     """
-    Unprotected inference — bypasses all safety layers.
+    Inference without the safety layers, for admins.
     Used for benchmarking to compare protected vs unprotected.
     """
     from pipeline import PipelineContext
 
     ctx = PipelineContext(raw_input=req.query, sanitized_input=req.query)
-    ctx.ollama_endpoint = req.ollama_endpoint or ""
     ctx.model_name = req.model_name or ""
     ctx.augmented_prompt = req.query
     ctx.ease_route = "DIRECT"
@@ -318,7 +335,7 @@ async def process_query_raw(req: QueryRequest):
         "applied_cot": False,
         "blocked": False
     }
-    append_to_history(req.query, res["response"], metrics)
+    append_to_history(user.id, req.query, res["response"], metrics)
 
     return res
 
@@ -358,7 +375,7 @@ async def run_memory_extraction_task(
 async def process_chat(
     req: ChatRequest,
     background_tasks: BackgroundTasks,
-    user: database.User = Depends(require_auth),
+    user: database.User = Depends(limit_model_requests),
     db: database.ScopedSession = Depends(database.get_db),
 ):
     """
@@ -378,7 +395,9 @@ async def process_chat(
             content={"error": "Conversation ID is required"},
         )
 
-    conv = db.query(database.Conversation).filter_by(id=conversation_id, user_id=user.id).first()
+    conv = db.query(database.Conversation).filter_by(id=conversation_id).first()
+    if conv and conv.user_id != user.id:
+        raise HTTPException(404, "Conversation not found")
     if not conv:
         conv = database.Conversation(
             id=conversation_id,
@@ -397,6 +416,8 @@ async def process_chat(
             ((database.AgentTemplate.is_builtin == True) | (database.AgentTemplate.user_id == user.id))
         ).first()
         if tpl:
+            if not tpl.is_builtin and not memory_sys.prompt_safe(tpl.system_prompt):
+                raise HTTPException(400, REFUSED_TEMPLATE)
             system_prompt = tpl.system_prompt
             if conv.category == "General" and tpl.category:
                 conv.category = tpl.category
@@ -425,12 +446,13 @@ async def process_chat(
     db.commit()
 
     # Map toggles to pipeline config
+    # Only an admin can switch the guard off; for everyone else it runs whatever the request says
+    guard_on = req.enable_guard or user.role != "admin"
     pipeline_config = {
-        "enable_guard": req.enable_guard,
+        "enable_guard": guard_on,
         "enable_ease": req.enable_ease,
         "enable_drag": req.enable_drag,
         "enable_dola": req.enable_dola,
-        "ollama_endpoint": req.ollama_endpoint,
         "model_name": req.model_name,
         "system_prompt": system_prompt,
         "formatted_memories": formatted_memories
@@ -460,7 +482,7 @@ async def process_chat(
         "dola_ms": round(dola_ms, 2),
         "total_latency_ms": round(total_latency_ms, 2),
         "ris_score": round(res["ris_score"] / 100.0, 2),
-        "safeguarded": req.enable_guard,
+        "safeguarded": guard_on,
         "applied_cot": res["route"] == "COT",
         "blocked": res["blocked"]
     }
@@ -526,7 +548,7 @@ async def process_chat(
 
     db.commit()
 
-    append_to_history(req.prompt, res["response"], metrics, token_stats)
+    append_to_history(user.id, req.prompt, res["response"], metrics, token_stats)
 
     # Trigger background memory extraction if enabled
     if not res["blocked"] and config.MEMORY_EXTRACTION_ENABLED:
@@ -548,6 +570,11 @@ async def process_chat(
 
 
 # ─── Agent Templates API ──────────────────────────────────────
+
+REFUSED_TEMPLATE = "These template instructions were refused by the safety check"
+REFUSED_MEMORY = (
+    f"A memory can be at most {memory_sys.MAX_MEMORY_CHARS} characters and has to pass the safety check"
+)
 
 @app.get("/api/templates")
 async def list_templates(user = Depends(require_auth), db = Depends(database.get_db)):
@@ -585,6 +612,8 @@ async def list_templates(user = Depends(require_auth), db = Depends(database.get
 async def create_template(body: TemplateCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Create a new custom template."""
     import uuid
+    if not memory_sys.prompt_safe(body.system_prompt):
+        raise HTTPException(400, REFUSED_TEMPLATE)
     tpl_id = f"tpl_{str(uuid.uuid4())[:8]}"
     gc = body.guardrail_config or {"enable_guard": True, "enable_ease": True, "enable_drag": True, "enable_dola": True}
 
@@ -617,6 +646,8 @@ async def update_template(template_id: str, body: TemplateCreateRequest, user = 
     tpl = db.query(database.AgentTemplate).filter_by(id=template_id, user_id=user.id).first()
     if not tpl:
         raise HTTPException(404, "Custom template not found")
+    if not memory_sys.prompt_safe(body.system_prompt):
+        raise HTTPException(400, REFUSED_TEMPLATE)
 
     tpl.name = body.name
     tpl.description = body.description
@@ -659,10 +690,15 @@ async def import_memories(request: Request, user = Depends(require_auth), db = D
     """Import memories from markdown file upload."""
     form = await request.form()
     file = form.get("file")
-    if not file:
+    if not file or isinstance(file, str):
         raise HTTPException(400, "Markdown file is required")
-    contents = await file.read()
-    md_content = contents.decode("utf-8")
+    contents = await file.read(memory_sys.MAX_IMPORT_BYTES + 1)
+    if len(contents) > memory_sys.MAX_IMPORT_BYTES:
+        raise HTTPException(413, f"The file can be at most {memory_sys.MAX_IMPORT_BYTES} bytes")
+    try:
+        md_content = contents.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(400, "The file has to be UTF-8 text") from None
 
     count = memory_sys.import_memories_markdown(db, user.id, md_content)
     return {"message": f"Successfully imported {count} memories"}
@@ -697,6 +733,10 @@ async def list_memories(template_id: str | None = None, user = Depends(require_a
 @app.post("/api/memories")
 async def create_memory(body: MemoryCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Manually add a memory."""
+    if body.memory_type not in memory_sys.MEMORY_TYPES:
+        raise HTTPException(400, f"memory_type must be one of: {', '.join(memory_sys.MEMORY_TYPES)}")
+    if not memory_sys.storable(body.content):
+        raise HTTPException(400, REFUSED_MEMORY)
     m = memory_sys.save_memory(
         db=db,
         user_id=user.id,
@@ -715,6 +755,8 @@ async def update_memory(memory_id: str, body: MemoryUpdateRequest, user = Depend
         raise HTTPException(404, "Memory not found")
 
     if body.content is not None:
+        if not memory_sys.storable(body.content):
+            raise HTTPException(400, REFUSED_MEMORY)
         m.content = body.content
     if body.importance is not None:
         m.importance = body.importance
@@ -825,16 +867,12 @@ async def get_conversation_messages(conv_id: str, user = Depends(require_auth), 
 
 
 @app.get("/api/health")
-async def health_check(ollama_endpoint: str | None = None):
-    """Health check endpoint."""
-    import httpx
-
-    endpoint = ollama_endpoint or config.OLLAMA_BASE_URL
+async def health_check():
+    """Health check endpoint. Asks the configured model server, and no other address."""
     ollama_ok = False
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"{endpoint}/api/tags")
-            ollama_ok = resp.status_code == 200
+        resp = await slm.client.get(f"{slm.base_url}/api/tags", timeout=5.0)
+        ollama_ok = resp.status_code == 200
     except Exception:
         pass
 
@@ -846,25 +884,25 @@ async def health_check(ollama_endpoint: str | None = None):
 
 
 @app.get("/api/telemetry")
-async def get_telemetry():
-    """Telemetry data list endpoint."""
-    return telemetry_data
+async def get_telemetry(user: database.User = Depends(require_auth)):
+    """Telemetry of the caller's own requests; of every request for an admin."""
+    return visible_to(user, telemetry_data)
 
 
 @app.get("/api/requests/history")
-async def get_requests_history():
-    """Transaction logs history endpoint."""
-    return request_history
+async def get_requests_history(user: database.User = Depends(require_auth)):
+    """The caller's own requests; every request for an admin."""
+    return visible_to(user, request_history)
 
 
 @app.get("/api/metrics")
-async def get_metrics():
-    """Dashboard metrics endpoint."""
+async def get_metrics(user: database.User = Depends(require_admin)):
+    """Dashboard metrics, with the start of the latest prompts of every user. For admins."""
     return get_dashboard_stats()
 
 
 @app.get("/api/metrics/prometheus")
-async def prometheus_metrics():
+async def prometheus_metrics(user: database.User = Depends(require_admin)):
     """Raw Prometheus metrics endpoint."""
     return Response(
         content=get_prometheus_metrics(),
@@ -873,7 +911,7 @@ async def prometheus_metrics():
 
 
 @app.post("/api/benchmark")
-async def run_benchmark(req: BenchmarkRequest):
+async def run_benchmark(req: BenchmarkRequest, user: database.User = Depends(require_admin)):
     """
     Run benchmark suite against the pipeline.
     Compares protected vs unprotected SLM performance.
@@ -961,18 +999,9 @@ async def run_benchmark(req: BenchmarkRequest):
 
 
 @app.post("/api/reset")
-async def reset_telemetry_history():
-    """Reset telemetry history and requests history logs."""
-    global telemetry_data, request_history
-    telemetry_data = []
-    request_history = []
-    reset_stats()
-    return {"status": "success"}
-
-
 @app.post("/api/reset-metrics")
-async def reset_metrics():
-    """Reset all telemetry counters and in-memory lists."""
+async def reset_metrics(user: database.User = Depends(require_admin)):
+    """Reset all telemetry counters and in-memory lists. For admins."""
     global telemetry_data, request_history
     telemetry_data = []
     request_history = []
@@ -986,7 +1015,7 @@ class PolicySaveRequest(BaseModel):
     yaml: str
 
 @app.get("/api/policy")
-async def get_policy():
+async def get_policy(user: database.User = Depends(require_admin)):
     """Retrieve raw active YAML policy."""
     try:
         yaml_content = policy_engine.load_policy_yaml()
@@ -995,7 +1024,7 @@ async def get_policy():
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 @app.post("/api/policy")
-async def update_policy(req: PolicySaveRequest):
+async def update_policy(req: PolicySaveRequest, user: database.User = Depends(require_admin)):
     """Save and apply new YAML policy."""
     try:
         policy_engine.save_policy_yaml(req.yaml)
@@ -1031,14 +1060,29 @@ _nuxt_path = os.path.join(nuxt_output_path, "_nuxt")
 if os.path.exists(_nuxt_path):
     app.mount("/_nuxt", StaticFiles(directory=_nuxt_path), name="_nuxt")
 
+def frontend_file(relative_path: str) -> Path | None:
+    """The file of the built frontend that a URL path names, or None.
+
+    The path is resolved first, links included, and the result has to be a file inside the build directory.
+    """
+    root = Path(nuxt_output_path).resolve()
+    try:
+        target = (root / relative_path).resolve()
+    except (OSError, ValueError):
+        return None
+    if target.is_relative_to(root) and target.is_file():
+        return target
+    return None
+
+
 @app.get("/{fallback_path:path}")
 async def serve_nuxt_spa(fallback_path: str):
     """Serve Nuxt static files or fallback to index.html for SPA client routing."""
     if fallback_path.startswith(("api/", "api")):
         raise HTTPException(status_code=404, detail="API endpoint not found")
 
-    local_file = os.path.join(nuxt_output_path, fallback_path)
-    if os.path.exists(local_file) and os.path.isfile(local_file):
+    local_file = frontend_file(fallback_path)
+    if local_file:
         return FileResponse(local_file)
 
     index_path = os.path.join(nuxt_output_path, "index.html")
@@ -1058,12 +1102,12 @@ async def serve_nuxt_spa(fallback_path: str):
 
 # ─── Run ─────────────────────────────────────────────────────
 
-if __name__ == "__main__":
+def run():
+    """Serve on the configured address, without the code reloader (use `uvicorn app:app --reload` to develop)."""
     import uvicorn
 
-    uvicorn.run(
-        "app:app",
-        host=config.HOST,
-        port=config.PORT,
-        reload=True,
-    )
+    uvicorn.run("app:app", host=config.HOST, port=config.PORT)
+
+
+if __name__ == "__main__":
+    run()

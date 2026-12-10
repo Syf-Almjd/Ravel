@@ -215,9 +215,21 @@ const handleDeleteMemory = async (id) => {
   }
 }
 
-const handleExportMarkdown = () => {
-  const token = localStorage.getItem('ravel_token')
-  window.open(`${config.public.apiBase}/api/memories/export?token=${token}`, '_blank')
+// The export is fetched with the login header, so the token never goes into an address
+const handleExportMarkdown = async () => {
+  try {
+    const file = await $fetch(`${config.public.apiBase}/api/memories/export`, {
+      headers: authHeaders(),
+      responseType: 'blob'
+    })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(file)
+    link.download = 'ravel_memories.md'
+    link.click()
+    URL.revokeObjectURL(link.href)
+  } catch (err) {
+    console.error('Failed to export memories:', err)
+  }
 }
 
 const handleImportMarkdown = async (e) => {

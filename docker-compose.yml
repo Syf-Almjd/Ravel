@@ -3,12 +3,19 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    # Published on this machine only. To serve other machines, put a TLS-terminating proxy in front of it.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       - OLLAMA_BASE_URL=http://ollama:11434
-      - PORT=8000
-      - HOST=0.0.0.0
+      # The admin account, made at startup if it isn't there. Registering never makes an admin.
+      - RAVEL_ADMIN_EMAIL=${RAVEL_ADMIN_EMAIL:-}
+      - RAVEL_ADMIN_PASSWORD=${RAVEL_ADMIN_PASSWORD:-}
+      # Optional; each is passed only when it is set where compose runs
+      - RAVEL_JWT_SECRET
+      - RAVEL_CORS_ORIGINS
+      # The reverse proxy whose X-Forwarded-For gives the client's address, as the app sees the proxy's address
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
       - ravel_data:/app/backend/data
     depends_on:
@@ -21,9 +28,8 @@ services:
       retries: 3
 
   ollama:
-    image: ollama/ollama:latest
-    ports:
-      - "11434:11434"
+    # A pinned release, reachable only by the app over the compose network (no published port)
+    image: ollama/ollama:0.40.21
     volumes:
       - ollama_data:/root/.ollama
     restart: unless-stopped

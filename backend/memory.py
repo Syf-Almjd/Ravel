@@ -20,13 +20,16 @@ Memory lifecycle:
 import json
 import re
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import httpx
+from ravel import check
 from sqlalchemy import desc
 from sqlalchemy.orm import Session as DBSession
 
 from database import Memory
+from pipeline.sanitizer import server_policy
 
 # ─── Memory Extraction ───────────────────────────────────────
 # After each conversation turn, we ask the AI: "What should we remember?"
@@ -114,6 +117,28 @@ async def extract_memories(
         return []
 
 
+# ─── What may be stored and put into a prompt ────────────────
+
+MAX_MEMORY_CHARS = 1000       # The longest one memory can be
+# The kinds of memory there are. A memory's type is written into the prompt, so it is one of these and nothing else.
+MEMORY_TYPES = ("fact", "preference", "instruction", "correction", "episode", "context")
+MAX_IMPORT_BYTES = 1_000_000  # The largest file an import accepts
+
+
+def prompt_safe(text: str) -> bool:
+    """Whether stored text may be put into a prompt.
+
+    A memory or a template's instructions reach the model beside the user's message, so they pass the checks
+    a message passes: the injection patterns and the blocklist. The classifier is left out, because it was
+    trained on prompts and stops ordinary statements such as "Works on sepsis trials"."""
+    return not check(text, policy=replace(server_policy(), classifier=False)).blocked
+
+
+def storable(content: str) -> bool:
+    """Whether this text can be kept as a memory: within the length limit, and safe in a prompt."""
+    return len(content) <= MAX_MEMORY_CHARS and prompt_safe(content)
+
+
 # ─── Memory Retrieval ────────────────────────────────────────
 
 def retrieve_memories(
@@ -166,12 +191,16 @@ def format_memories_for_prompt(memories: list[Memory]) -> str:
     - (fact) Works at Google, using Python and Kubernetes
     - (preference) Prefers concise answers with code examples
     [End of memory. Use this context naturally in your responses.]"""
-    if not memories:
+    # The checks run here as well as where a memory is stored: this is where every memory enters the prompt.
+    # Only the known types are written, and each memory is put on one line, so that it can't pass for the end of the block.
+    contents = [(m.memory_type, " ".join(m.content.split())) for m in memories if m.memory_type in MEMORY_TYPES]
+    contents = [(kind, content) for kind, content in contents if prompt_safe(content)]
+    if not contents:
         return ""
 
     lines = ["\n[Agent Memory — Things you remember about this user:]"]
-    for m in memories:
-        lines.append(f"- ({m.memory_type}) {m.content}")
+    for kind, content in contents:
+        lines.append(f"- ({kind}) {content}")
     lines.append("[End of memory. Use this context naturally in your responses. Do not explicitly mention reading from memory.]\n")
     return "\n".join(lines)
 
@@ -188,7 +217,9 @@ def save_memory(
     message_id: str | None = None,
     importance: float = 0.5,
 ) -> Memory:
-    """Create a new memory record in the database."""
+    """Create a new memory record in the database. Raises ValueError for a type that is not in MEMORY_TYPES."""
+    if memory_type not in MEMORY_TYPES:
+        raise ValueError(f"memory_type must be one of {', '.join(MEMORY_TYPES)}")
     memory = Memory(
         id=str(uuid.uuid4()),
         user_id=user_id,
@@ -228,6 +259,8 @@ def save_extracted_memories(
         content = mem_dict["content"].strip()
         if content.lower() in existing_contents:
             continue  # Skip duplicate — we already know this
+        if not storable(content):
+            continue  # Skip what a prompt would be blocked for
 
         existing_contents.add(content.lower())
         save_memory(
@@ -304,6 +337,7 @@ def import_memories_markdown(
 
     Parses the ### section headers to determine memory type,
     then imports each - bullet point as a memory.
+    A line that is over the length limit, or that a prompt would be blocked for, is skipped.
     Returns the count of successfully imported memories."""
     imported = 0
     current_type = None
@@ -337,7 +371,7 @@ def import_memories_markdown(
                 importance = float(imp_match.group(1))
                 content = re.sub(r'\s*\[importance:\s*[\d.]+\]', '', content).strip()
 
-            if content:
+            if content and storable(content):
                 save_memory(db, user_id, current_type, content, importance=importance)
                 imported += 1
 

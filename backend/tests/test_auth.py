@@ -5,23 +5,21 @@ Unit tests for Authentication, JWT, and User management.
 from middleware import decode_jwt
 
 
-def test_register_first_user_is_admin(client):
+def test_register_returns_a_user_and_a_valid_token(client):
     payload = {
         "email": "first@example.com",
         "password": "Password123!",
-        "display_name": "First Admin",
+        "display_name": "First User",
     }
     resp = client.post("/api/auth/register", json=payload)
     assert resp.status_code == 200
     data = resp.json()
     assert data["user"]["email"] == "first@example.com"
-    assert data["user"]["role"] == "admin"
     assert "token" in data
 
     # Verify JWT validity
     decoded = decode_jwt(data["token"])
     assert decoded["sub"] == data["user"]["id"]
-    assert decoded["role"] == "admin"
 
 
 def test_register_second_user_is_regular(client, admin_user):

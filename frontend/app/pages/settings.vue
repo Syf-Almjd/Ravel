@@ -19,7 +19,7 @@
       <button :class="['tab-btn', { active: activeTab === 'team' }]" @click="activeTab = 'team'">
         <svg class="svg-icon" viewBox="0 0 24 24" style="margin-right: 6px;"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg> Team Members
       </button>
-      <button :class="['tab-btn', { active: activeTab === 'policies' }]" @click="activeTab = 'policies'">
+      <button v-if="isAdmin" :class="['tab-btn', { active: activeTab === 'policies' }]" @click="activeTab = 'policies'">
         <svg class="svg-icon" viewBox="0 0 24 24" style="margin-right: 6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg> Pipeline Policies
       </button>
     </div>
@@ -33,10 +33,7 @@
             <h3 class="card-title">Local LLM Gateway (Ollama)</h3>
           </div>
           <form @submit.prevent="saveSystemSettings" class="margin-top-sm">
-            <div class="form-group">
-              <label class="form-label" for="ollamaHost">Ollama Server Endpoint</label>
-              <input v-model="systemForm.ollamaEndpoint" type="text" id="ollamaHost" class="form-control" required />
-            </div>
+            <p class="section-desc margin-bottom-sm">The Ollama server is set where Ravel is deployed (the OLLAMA_BASE_URL environment variable). Here you choose the model to use on it.</p>
 
             <div class="form-group">
               <label class="form-label" for="ollamaModel">Default Local Model</label>
@@ -60,30 +57,7 @@
           <div class="card-header">
             <h3 class="card-title">API Provider Keys</h3>
           </div>
-          <p class="section-desc margin-bottom-sm">Configure API credentials to deploy gateway skins for external hosted providers.</p>
-          <form @submit.prevent="saveProviderKeys">
-            <div class="form-group">
-              <label class="form-label" for="openaiKey">OpenAI Secret Key</label>
-              <input v-model="providerKeys.openai" type="password" id="openaiKey" class="form-control" placeholder="sk-proj-••••••••••••" />
-            </div>
-
-            <div class="form-group">
-              <label class="form-label" for="anthropicKey">Anthropic API Key</label>
-              <input v-model="providerKeys.anthropic" type="password" id="anthropicKey" class="form-control" placeholder="sk-ant-••••••••••••" />
-            </div>
-
-            <div class="form-group">
-              <label class="form-label" for="geminiKey">Gemini API Key</label>
-              <input v-model="providerKeys.gemini" type="password" id="geminiKey" class="form-control" placeholder="AIzaSy••••••••••••" />
-            </div>
-
-            <div class="form-actions">
-              <button type="submit" class="btn btn-primary">Save Provider Keys</button>
-            </div>
-            <div v-if="providerKeysSaved" class="status-alert text-success margin-top-sm">
-              ✔ API keys saved to workspace storage.
-            </div>
-          </form>
+          <p class="section-desc margin-bottom-sm">Keys for hosted providers are not kept in this browser. Ravel runs its models on the Ollama server it is deployed with; a key saved here by an earlier version has been removed.</p>
         </div>
       </div>
     </div>
@@ -191,7 +165,7 @@
     </div>
 
     <!-- 4. SYSTEM POLICIES (YAML EDITOR) -->
-    <div v-if="activeTab === 'policies'" class="tab-content card framer-appear">
+    <div v-if="isAdmin && activeTab === 'policies'" class="tab-content card framer-appear">
       <div class="card-header">
         <div>
           <h3 class="card-title">Active Security Policies (YAML)</h3>
@@ -217,25 +191,18 @@
 import { ref, reactive, onMounted } from 'vue'
 
 const config = useRuntimeConfig()
-const { authHeaders } = useAuth()
+const { authHeaders, isAdmin } = useAuth()
 const { settings, updateSettings, apiKeys, fetchApiKeys, createApiKey, revokeApiKey, showAlert, showConfirm } = useStore()
 
 const activeTab = ref('system')
 
 // 1. System Config States
 const systemForm = reactive({
-  ollamaEndpoint: '',
   selectedModel: ''
-})
-const providerKeys = reactive({
-  openai: '',
-  anthropic: '',
-  gemini: ''
 })
 const isTestingOllama = ref(false)
 const ollamaStatusMsg = ref('')
 const ollamaStatusSuccess = ref(false)
-const providerKeysSaved = ref(false)
 
 // 2. API Keys States
 const newKeyName = ref('')
@@ -260,26 +227,22 @@ const policySaveSuccess = ref(false)
 
 onMounted(async () => {
   // Sync system settings
-  systemForm.ollamaEndpoint = settings.value.ollamaEndpoint
   systemForm.selectedModel = settings.value.selectedModel
   
   // Load local API keys
   await fetchApiKeys()
 
-  // Load external keys if they exist in localstorage
+  // Provider keys are not kept in the browser: remove any that an earlier version stored
   if (import.meta.client) {
-    providerKeys.openai = localStorage.getItem('ravel_key_openai') || ''
-    providerKeys.anthropic = localStorage.getItem('ravel_key_anthropic') || ''
-    providerKeys.gemini = localStorage.getItem('ravel_key_gemini') || ''
+    for (const name of ['ravel_key_openai', 'ravel_key_anthropic', 'ravel_key_gemini']) localStorage.removeItem(name)
   }
 
-  // Load Policy
-  await loadPolicy()
+  // Load the policy, which only an admin can read or change
+  if (isAdmin.value) await loadPolicy()
 })
 
 const saveSystemSettings = async () => {
   updateSettings({
-    ollamaEndpoint: systemForm.ollamaEndpoint,
     selectedModel: systemForm.selectedModel
   })
   await showAlert('System configurations updated successfully!', 'Success')
@@ -289,31 +252,19 @@ const testOllamaConnection = async () => {
   isTestingOllama.value = true
   ollamaStatusMsg.value = ''
   try {
-    const data = await $fetch(`${config.public.apiBase}/api/health?ollama_endpoint=${encodeURIComponent(systemForm.ollamaEndpoint)}`, {
+    const data = await $fetch(`${config.public.apiBase}/api/health`, {
       headers: authHeaders()
     })
-    ollamaStatusSuccess.value = data.ollama_status === 'connected'
-    ollamaStatusMsg.value = data.ollama_status === 'connected'
-      ? `✔ Connected successfully to Ollama. Selected model size: ${data.model_loaded || 'unknown'}`
-      : `⚠️ Connection failed: ${data.details || 'Ollama offline'}`
+    ollamaStatusSuccess.value = data.ollama_connected === true
+    ollamaStatusMsg.value = data.ollama_connected === true
+      ? `✔ The server is connected to Ollama. Its default model: ${data.model || 'unknown'}`
+      : '⚠️ The server could not reach Ollama.'
   } catch (err) {
     ollamaStatusSuccess.value = false
     ollamaStatusMsg.value = `⚠️ Connection check failed: ${err.message}`
   } finally {
     isTestingOllama.value = false
   }
-}
-
-const saveProviderKeys = () => {
-  if (import.meta.client) {
-    localStorage.setItem('ravel_key_openai', providerKeys.openai)
-    localStorage.setItem('ravel_key_anthropic', providerKeys.anthropic)
-    localStorage.setItem('ravel_key_gemini', providerKeys.gemini)
-  }
-  providerKeysSaved.value = true
-  setTimeout(() => {
-    providerKeysSaved.value = false
-  }, 3000)
 }
 
 const handleCreateKey = () => {
