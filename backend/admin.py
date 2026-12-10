@@ -313,8 +313,8 @@ async def list_all_requests(
 
 # ─── System Settings ─────────────────────────────────────────
 
+# The model server is not among them: its address is set by the deployment (OLLAMA_BASE_URL)
 DEFAULT_SETTINGS = {
-    "default_ollama_endpoint": "http://localhost:11434",
     "default_model": "gemma3:1b",
     "registration_enabled": "true",
     "max_conversations_per_user": "100",

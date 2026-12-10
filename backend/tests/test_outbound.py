@@ -63,3 +63,12 @@ def test_the_model_server_is_set_by_the_environment(monkeypatch):
         monkeypatch.delenv("OLLAMA_BASE_URL")
         importlib.reload(config)
     assert config.OLLAMA_BASE_URL == "http://localhost:11434"
+
+
+def test_no_stored_setting_names_a_model_server(client, admin_user, db_session):
+    import database
+
+    _, headers = admin_user
+    assert client.put("/api/admin/settings", json={"default_ollama_endpoint": ELSEWHERE}, headers=headers).status_code == 200
+    assert not any("ollama" in key for key in client.get("/api/admin/settings", headers=headers).json())
+    assert db_session.query(database.SystemSetting).filter(database.SystemSetting.key.contains("ollama")).count() == 0
