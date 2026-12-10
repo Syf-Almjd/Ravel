@@ -5,10 +5,13 @@ Think of this as the "control panel" for the entire system.
 Change any value here and it affects the whole pipeline.
 """
 
+import os
+
 # ─── SLM Backend ─────────────────────────────────────────────
 # These control which AI model Ravel talks to for generating responses.
 # Ollama is a local model runner — you can swap to any model it supports.
-OLLAMA_BASE_URL = "http://localhost:11434"  # Where the Ollama server lives
+# Where the Ollama server lives. Set by the deployment (the OLLAMA_BASE_URL environment variable), never by a request.
+OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 MODEL_NAME = "gemma3:1b"  # Which model to use (Gemma 3 1B is small & fast)
 MODEL_TEMPERATURE = 0.3   # How creative the model is (0=boring, 1=creative)
 MODEL_MAX_TOKENS = 2048   # Max length of the model's response
