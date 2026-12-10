@@ -70,9 +70,17 @@ def _hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(12)).decode("utf-8")
 
 
+MAX_PASSWORD_BYTES = 72  # bcrypt reads no more than this
+
+
 def _verify_password(password: str, hashed: str) -> bool:
-    """Check if a plain password matches the stored hash. Returns True if correct."""
-    return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
+    """Check if a plain password matches the stored hash. Returns True if correct.
+
+    A password over 72 bytes is refused at registration, so it is never correct and is not passed to bcrypt."""
+    candidate = password.encode("utf-8")
+    if len(candidate) > MAX_PASSWORD_BYTES:
+        return False
+    return bcrypt.checkpw(candidate, hashed.encode("utf-8"))
 
 
 def _validate_email(email: str) -> bool:
@@ -87,7 +95,7 @@ def _validate_password(password: str) -> tuple[bool, str]:
     bcrypt reads the first 72 bytes of a password, so a longer one is refused instead of being cut short."""
     if len(password) < 8:
         return False, "Password must be at least 8 characters"
-    if len(password.encode("utf-8")) > 72:
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
         return False, "Password must be at most 72 bytes"
     return True, ""
 

@@ -99,6 +99,29 @@ def test_a_new_password_must_meet_the_same_rule(client, db_session):
     assert client.put("/api/auth/me", json=change, headers=headers).status_code == 200
 
 
+@pytest.mark.parametrize("password", ["p" * 73, "é" * 37, GOOD + "x" * 72])
+def test_a_login_with_a_password_over_72_bytes_is_refused_like_a_wrong_one(client, password):
+    register(client)
+    for email in ("new@example.com", "nobody@example.com"):
+        resp = client.post("/api/auth/login", json={"email": email, "password": password})
+        assert resp.status_code == 401
+        assert resp.json()["detail"] == "Invalid email or password"
+
+
+def test_a_current_password_over_72_bytes_is_refused_like_a_wrong_one(client):
+    headers = {"Authorization": f"Bearer {register(client).json()['token']}"}
+    change = {"current_password": GOOD + "x" * 72, "new_password": "another-passphrase"}
+    resp = client.put("/api/auth/me", json=change, headers=headers)
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Current password is incorrect"
+
+
+def test_a_password_over_72_bytes_never_matches_and_never_raises():
+    hashed = auth._hash_password("p" * 72)
+    assert auth._verify_password("p" * 72, hashed) is True
+    assert auth._verify_password("p" * 73, hashed) is False
+
+
 def test_an_unknown_email_costs_one_password_check_like_a_known_one(client, regular_user, monkeypatch):
     checks = []
     real = auth._verify_password
