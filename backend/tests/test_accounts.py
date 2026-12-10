@@ -206,3 +206,27 @@ def test_the_limiter_forgets_keys_whose_minute_has_passed(monkeypatch):
     now[0] += 31
     middleware.check_rate_limit("new")
     assert sorted(middleware._rate_limit_store) == ["new", "recent"]
+
+
+def test_a_password_change_ends_every_other_session_of_the_account_and_keeps_this_one(client, regular_user):
+    _, other_account = regular_user
+    this = {"Authorization": f"Bearer {register(client).json()['token']}"}
+    others = [
+        {"Authorization": f"Bearer {client.post('/api/auth/login', json={'email': 'new@example.com', 'password': GOOD}).json()['token']}"}
+        for _ in range(2)
+    ]
+    change = {"current_password": GOOD, "new_password": "another-passphrase"}
+    assert client.put("/api/auth/me", json=change, headers=this).status_code == 200
+    assert client.get("/api/auth/me", headers=this).status_code == 200
+    assert [client.get("/api/auth/me", headers=h).status_code for h in others] == [401, 401]
+    assert client.get("/api/auth/me", headers=other_account).status_code == 200
+    login = {"email": "new@example.com", "password": "another-passphrase"}
+    assert client.post("/api/auth/login", json=login).status_code == 200
+
+
+def test_a_profile_change_without_a_new_password_keeps_every_session(client):
+    this = {"Authorization": f"Bearer {register(client).json()['token']}"}
+    login = {"email": "new@example.com", "password": GOOD}
+    other = {"Authorization": f"Bearer {client.post('/api/auth/login', json=login).json()['token']}"}
+    assert client.put("/api/auth/me", json={"display_name": "Renamed"}, headers=this).status_code == 200
+    assert client.get("/api/auth/me", headers=other).status_code == 200

@@ -295,10 +295,13 @@ async def get_profile(user: User = Depends(require_auth)):
 @router.put("/me", response_model=UserResponse)
 async def update_profile(
     body: UpdateProfileRequest,
+    request: Request,
     user: User = Depends(require_auth),
     db: DBSession = Depends(get_db),
 ):
-    """Update the current user's display name, avatar initials, or password."""
+    """Update the current user's display name, avatar initials, or password.
+
+    A new password ends every other session of the account; the session that made the change stays."""
     # Update display name if provided
     if body.display_name:
         user.display_name = body.display_name.strip()
@@ -319,6 +322,9 @@ async def update_profile(
         if not valid:
             raise HTTPException(400, msg)
         user.password_hash = _hash_password(body.new_password)
+        db.query(SessionModel).filter(
+            SessionModel.user_id == user.id, SessionModel.token_jti != request.state.session_jti
+        ).update({SessionModel.revoked: True})
 
     db.commit()
     db.refresh(user)

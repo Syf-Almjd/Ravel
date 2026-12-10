@@ -208,6 +208,7 @@ async def get_current_user(
     if not user or not user.is_active:
         return None
 
+    request.state.session_jti = session.token_jti  # The session this request is made in
     return user
 
 
