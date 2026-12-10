@@ -198,11 +198,11 @@ Registering an email that already has an account is answered 409. Registering lo
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/memories` | Retrieve stored memories filtered by persona template |
-| `POST` | `/api/memories` | Manually store an agent memory with importance score |
-| `PUT` | `/api/memories/{id}` | Update memory content or importance |
+| `POST` | `/api/memories` | Manually store an agent memory with importance score (0 to 1; any other value is answered 422) |
+| `PUT` | `/api/memories/{id}` | Update memory content or importance (0 to 1) |
 | `DELETE` | `/api/memories/{id}` | Delete memory from the vector index |
 | `GET` | `/api/memories/export` | Export memory bank to Markdown |
-| `POST` | `/api/memories/import` | Import memory bank from Markdown |
+| `POST` | `/api/memories/import` | Import memory bank from Markdown. A line whose `[importance: …]` is not a number from 0 to 1 is answered 400, naming the line, and nothing from the file is saved |
 
 ### Administration & Policies
 | Method | Endpoint | Description |
