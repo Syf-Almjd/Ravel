@@ -69,8 +69,11 @@ test('a logout the server could not complete is reported, and the login is kept 
   const logout = auth.slice(auth.indexOf('const logout'), auth.indexOf('const fetchProfile'))
   assert.ok(!/finally/.test(logout), 'the login is not forgotten whatever the server answered')
   assert.ok(/err\.status !== 401\)[^]*?return err\.data\?\.detail/.test(logout), 'the server\'s reason is returned')
+  // The login is forgotten in one place only: after the request, when the server ended the session or it had already ended
+  assert.equal([...logout.matchAll(/clearAuth\(\)/g)].length, 1, logout)
+  assert.ok(/\n {4}}\n {4}clearAuth\(\)\n {4}return null\n/.test(logout), logout)
   const sidebar = readFileSync(join(APP, 'components/Sidebar.vue'), 'utf8')
-  assert.ok(/const failure = await logout\(\)[^]*?showConfirm\([^]*?clearAuth\(\)/.test(sidebar), 'the user is asked')
+  assert.ok(/const failure = await logout\(\)\n {2}if \(failure && await showConfirm\([^]*?\)\) {\n {4}clearAuth\(\)/.test(sidebar), 'the user is asked')
 })
 
 test('the model choices come from the server, and a choice it does not allow is not sent', () => {
@@ -81,4 +84,8 @@ test('the model choices come from the server, and a choice it does not allow is 
   assert.ok(/models\.value\.allowed\.includes\(settings\.value\.selectedModel\) \? settings\.value\.selectedModel : null/.test(store))
   const chat = readFileSync(join(APP, 'pages/chat/[id].vue'), 'utf8')
   assert.ok(/model_name: chosenModel\(\)/.test(chat) && !/selectedModel/.test(chat), 'the chat sends only an allowed choice')
+  const settings = readFileSync(join(APP, 'pages/settings.vue'), 'utf8')
+  const choice = settings.slice(settings.indexOf('<select v-model="systemForm.selectedModel"'), settings.indexOf('</select>'))
+  assert.match(choice, /^<select v-model="systemForm\.selectedModel"[^>]*>\s*<option v-for="name in models\.allowed"[^>]*>[^<]*<\/option>\s*$/)
+  assert.ok(/systemForm\.selectedModel = chosenModel\(\) \|\| models\.value\.default/.test(settings), 'the settings page starts from an allowed model')
 })
