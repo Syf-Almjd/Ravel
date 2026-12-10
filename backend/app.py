@@ -202,7 +202,7 @@ class TemplateCreateRequest(BaseModel):
 
 
 class MemoryCreateRequest(BaseModel):
-    memory_type: str  # fact, preference, instruction, correction, context
+    memory_type: str  # one of memory_sys.MEMORY_TYPES
     content: str
     template_id: str | None = None
     importance: float = 0.5
@@ -727,6 +727,8 @@ async def list_memories(template_id: str | None = None, user = Depends(require_a
 @app.post("/api/memories")
 async def create_memory(body: MemoryCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Manually add a memory."""
+    if body.memory_type not in memory_sys.MEMORY_TYPES:
+        raise HTTPException(400, f"memory_type must be one of: {', '.join(memory_sys.MEMORY_TYPES)}")
     if not memory_sys.storable(body.content):
         raise HTTPException(400, REFUSED_MEMORY)
     m = memory_sys.save_memory(
