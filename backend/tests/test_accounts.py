@@ -1,0 +1,162 @@
+"""
+Accounts: who becomes an admin, what a password must be, and how often a login may be tried.
+"""
+
+import sys
+
+import pytest
+from fastapi import HTTPException
+
+import auth
+import database
+import middleware
+from database import User
+
+GOOD = "a-long-passphrase"
+
+
+def register(client, email="new@example.com", password=GOOD):
+    return client.post("/api/auth/register", json={"email": email, "password": password, "display_name": "New User"})
+
+
+def test_registering_never_makes_an_admin_not_even_for_the_first_account(client):
+    resp = register(client)
+    assert resp.status_code == 200
+    assert resp.json()["user"]["role"] == "user"
+    assert middleware.decode_jwt(resp.json()["token"])["role"] == "user"
+
+
+def test_the_admin_account_is_made_from_the_deployment_settings(db_session):
+    assert auth.ensure_admin(db_session, "Owner@Example.com ", GOOD) is True
+    admin = db_session.query(User).filter_by(email="owner@example.com").one()
+    assert admin.role == "admin"
+    assert admin.is_active
+    assert auth._verify_password(GOOD, admin.password_hash)
+
+
+def test_the_admin_can_log_in_with_the_deployment_password(client, db_session):
+    auth.ensure_admin(db_session, "owner@example.com", GOOD)
+    resp = client.post("/api/auth/login", json={"email": "owner@example.com", "password": GOOD})
+    assert resp.status_code == 200
+    assert resp.json()["user"]["role"] == "admin"
+
+
+def test_an_existing_account_is_left_as_it_is(db_session, regular_user):
+    user, _ = regular_user
+    before = user.password_hash
+    assert auth.ensure_admin(db_session, user.email, GOOD) is False
+    db_session.refresh(user)
+    assert (user.role, user.password_hash) == ("user", before)
+
+
+@pytest.mark.parametrize(("email", "password"), [(None, None), ("", ""), ("owner@example.com", None), (None, GOOD)])
+def test_without_both_settings_no_admin_is_made(db_session, email, password):
+    assert auth.ensure_admin(db_session, email, password) is False
+    assert db_session.query(User).count() == 0
+
+
+@pytest.mark.parametrize(("email", "password"), [("owner@example.com", "short"), ("not-an-email", GOOD)])
+def test_an_admin_setting_that_would_not_pass_registration_stops_the_server(db_session, email, password):
+    with pytest.raises(ValueError, match="RAVEL_ADMIN"):
+        auth.ensure_admin(db_session, email, password)
+    assert db_session.query(User).count() == 0
+
+
+def test_the_server_makes_the_admin_when_it_starts(db_session, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    class Kept:
+        """The test's session, left open when the startup code closes it."""
+        def __getattr__(self, name):
+            return (lambda: None) if name == "close" else getattr(db_session, name)
+
+    monkeypatch.setattr(database, "SessionLocal", Kept)
+    monkeypatch.setattr(database, "init_db", lambda: None)
+    monkeypatch.setenv("RAVEL_ADMIN_EMAIL", "owner@example.com")
+    monkeypatch.setenv("RAVEL_ADMIN_PASSWORD", GOOD)
+    with TestClient(sys.modules["app"].app):
+        pass
+    assert db_session.query(User).filter_by(email="owner@example.com").one().role == "admin"
+
+
+@pytest.mark.parametrize("password", ["", "1234567", "é" * 37, "p" * 73])
+def test_a_password_under_8_characters_or_over_72_bytes_is_refused(client, password):
+    assert register(client, password=password).status_code == 400
+    assert auth._validate_password(password)[0] is False
+
+
+@pytest.mark.parametrize("password", ["12345678", "p" * 72, "é" * 36])
+def test_a_password_of_8_characters_to_72_bytes_is_accepted(client, password):
+    assert register(client, password=password).status_code == 200
+
+
+def test_a_new_password_must_meet_the_same_rule(client, db_session):
+    token = register(client).json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    change = {"current_password": GOOD, "new_password": "1234567"}
+    assert client.put("/api/auth/me", json=change, headers=headers).status_code == 400
+    change["new_password"] = "another-passphrase"
+    assert client.put("/api/auth/me", json=change, headers=headers).status_code == 200
+
+
+def test_an_unknown_email_costs_one_password_check_like_a_known_one(client, regular_user, monkeypatch):
+    checks = []
+    real = auth._verify_password
+
+    def counted(password, hashed):
+        checks.append(hashed)
+        return real(password, hashed)
+
+    monkeypatch.setattr(auth, "_verify_password", counted)
+    assert client.post("/api/auth/login", json={"email": "nobody@example.com", "password": GOOD}).status_code == 401
+    assert len(checks) == 1
+    assert client.post("/api/auth/login", json={"email": "user@example.com", "password": GOOD}).status_code == 401
+    assert len(checks) == 2
+
+
+def login(client, email, password="wrong-password"):
+    return client.post("/api/auth/login", json={"email": email, "password": password}).status_code
+
+
+def test_one_account_can_be_tried_five_times_a_minute_from_any_address(client, db_session, monkeypatch):
+    auth.ensure_admin(db_session, "owner@example.com", GOOD)
+    addresses = iter(f"203.0.113.{n}" for n in range(1, 50))
+    monkeypatch.setattr(auth, "client_address", lambda request: next(addresses))
+    assert [login(client, "Owner@example.com") for _ in range(5)] == [401] * 5
+    assert login(client, "owner@example.com") == 429
+    assert login(client, "owner@example.com", GOOD) == 429
+    assert login(client, "someone-else@example.com") == 401
+
+
+def test_one_address_can_try_five_logins_a_minute_across_accounts(client):
+    assert [login(client, f"user{n}@example.com") for n in range(5)] == [401] * 5
+    assert login(client, "user5@example.com") == 429
+
+
+def test_the_limit_lifts_when_the_minute_has_passed(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(middleware.time, "time", lambda: now[0])
+    for _ in range(5):
+        middleware.check_rate_limit("key")
+    with pytest.raises(HTTPException) as refused:
+        middleware.check_rate_limit("key")
+    assert refused.value.status_code == 429
+    now[0] += 59.9
+    with pytest.raises(HTTPException):
+        middleware.check_rate_limit("key")
+    now[0] += 0.2
+    middleware.check_rate_limit("key")
+
+
+def test_the_limiter_forgets_keys_whose_minute_has_passed(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(middleware.time, "time", lambda: now[0])
+    monkeypatch.setattr(middleware, "RATE_LIMIT_KEYS", 100)
+    for n in range(100):
+        middleware.check_rate_limit(f"old-{n}")
+    now[0] += 30
+    middleware.check_rate_limit("recent")
+    assert len(middleware._rate_limit_store) == 101
+    now[0] += 31
+    middleware.check_rate_limit("new")
+    assert sorted(middleware._rate_limit_store) == ["new", "recent"]
