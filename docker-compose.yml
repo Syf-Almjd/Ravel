@@ -11,6 +11,8 @@ services:
       # The admin account, made at startup if it isn't there. Registering never makes an admin.
       - RAVEL_ADMIN_EMAIL=${RAVEL_ADMIN_EMAIL:-}
       - RAVEL_ADMIN_PASSWORD=${RAVEL_ADMIN_PASSWORD:-}
+      # The reverse proxy whose X-Forwarded-For gives the client's address, as the app sees the proxy's address
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
       - ravel_data:/app/backend/data
     depends_on:
