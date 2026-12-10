@@ -9,7 +9,7 @@ because the dashboard metrics are for admins and an admin's prompts are not limi
 
 import os
 
-from locust import HttpUser, task, between
+from locust import HttpUser, between, task
 
 
 class RavelUser(HttpUser):
