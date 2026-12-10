@@ -77,3 +77,8 @@ def test_the_model_server_is_a_pinned_release_reachable_only_by_the_app():
 
 def test_the_app_is_published_on_this_machine_only():
     assert compose()["ravel"]["ports"] == ["127.0.0.1:8000:8000"]
+
+
+def test_the_proxy_trusted_for_the_client_address_is_set_by_the_deployment():
+    """Login limits count each client's address; behind a reverse proxy the app has to know which proxy to trust."""
+    assert "FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}" in compose()["ravel"]["environment"]
