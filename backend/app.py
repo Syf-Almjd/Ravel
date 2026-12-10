@@ -389,7 +389,9 @@ async def process_chat(
             content={"error": "Conversation ID is required"},
         )
 
-    conv = db.query(database.Conversation).filter_by(id=conversation_id, user_id=user.id).first()
+    conv = db.query(database.Conversation).filter_by(id=conversation_id).first()
+    if conv and conv.user_id != user.id:
+        raise HTTPException(404, "Conversation not found")
     if not conv:
         conv = database.Conversation(
             id=conversation_id,
@@ -408,6 +410,8 @@ async def process_chat(
             ((database.AgentTemplate.is_builtin == True) | (database.AgentTemplate.user_id == user.id))
         ).first()
         if tpl:
+            if not tpl.is_builtin and not memory_sys.prompt_safe(tpl.system_prompt):
+                raise HTTPException(400, REFUSED_TEMPLATE)
             system_prompt = tpl.system_prompt
             if conv.category == "General" and tpl.category:
                 conv.category = tpl.category
@@ -436,8 +440,10 @@ async def process_chat(
     db.commit()
 
     # Map toggles to pipeline config
+    # Only an admin can switch the guard off; for everyone else it runs whatever the request says
+    guard_on = req.enable_guard or user.role != "admin"
     pipeline_config = {
-        "enable_guard": req.enable_guard,
+        "enable_guard": guard_on,
         "enable_ease": req.enable_ease,
         "enable_drag": req.enable_drag,
         "enable_dola": req.enable_dola,
@@ -470,7 +476,7 @@ async def process_chat(
         "dola_ms": round(dola_ms, 2),
         "total_latency_ms": round(total_latency_ms, 2),
         "ris_score": round(res["ris_score"] / 100.0, 2),
-        "safeguarded": req.enable_guard,
+        "safeguarded": guard_on,
         "applied_cot": res["route"] == "COT",
         "blocked": res["blocked"]
     }
@@ -559,6 +565,11 @@ async def process_chat(
 
 # ─── Agent Templates API ──────────────────────────────────────
 
+REFUSED_TEMPLATE = "These template instructions were refused by the safety check"
+REFUSED_MEMORY = (
+    f"A memory can be at most {memory_sys.MAX_MEMORY_CHARS} characters and has to pass the safety check"
+)
+
 @app.get("/api/templates")
 async def list_templates(user = Depends(require_auth), db = Depends(database.get_db)):
     """List all templates (built-in + user-created)."""
@@ -595,6 +606,8 @@ async def list_templates(user = Depends(require_auth), db = Depends(database.get
 async def create_template(body: TemplateCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Create a new custom template."""
     import uuid
+    if not memory_sys.prompt_safe(body.system_prompt):
+        raise HTTPException(400, REFUSED_TEMPLATE)
     tpl_id = f"tpl_{str(uuid.uuid4())[:8]}"
     gc = body.guardrail_config or {"enable_guard": True, "enable_ease": True, "enable_drag": True, "enable_dola": True}
 
@@ -627,6 +640,8 @@ async def update_template(template_id: str, body: TemplateCreateRequest, user = 
     tpl = db.query(database.AgentTemplate).filter_by(id=template_id, user_id=user.id).first()
     if not tpl:
         raise HTTPException(404, "Custom template not found")
+    if not memory_sys.prompt_safe(body.system_prompt):
+        raise HTTPException(400, REFUSED_TEMPLATE)
 
     tpl.name = body.name
     tpl.description = body.description
@@ -669,10 +684,15 @@ async def import_memories(request: Request, user = Depends(require_auth), db = D
     """Import memories from markdown file upload."""
     form = await request.form()
     file = form.get("file")
-    if not file:
+    if not file or isinstance(file, str):
         raise HTTPException(400, "Markdown file is required")
-    contents = await file.read()
-    md_content = contents.decode("utf-8")
+    contents = await file.read(memory_sys.MAX_IMPORT_BYTES + 1)
+    if len(contents) > memory_sys.MAX_IMPORT_BYTES:
+        raise HTTPException(413, f"The file can be at most {memory_sys.MAX_IMPORT_BYTES} bytes")
+    try:
+        md_content = contents.decode("utf-8")
+    except UnicodeDecodeError:
+        raise HTTPException(400, "The file has to be UTF-8 text") from None
 
     count = memory_sys.import_memories_markdown(db, user.id, md_content)
     return {"message": f"Successfully imported {count} memories"}
@@ -707,6 +727,8 @@ async def list_memories(template_id: str | None = None, user = Depends(require_a
 @app.post("/api/memories")
 async def create_memory(body: MemoryCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Manually add a memory."""
+    if not memory_sys.storable(body.content):
+        raise HTTPException(400, REFUSED_MEMORY)
     m = memory_sys.save_memory(
         db=db,
         user_id=user.id,
@@ -725,6 +747,8 @@ async def update_memory(memory_id: str, body: MemoryUpdateRequest, user = Depend
         raise HTTPException(404, "Memory not found")
 
     if body.content is not None:
+        if not memory_sys.storable(body.content):
+            raise HTTPException(400, REFUSED_MEMORY)
         m.content = body.content
     if body.importance is not None:
         m.importance = body.importance
