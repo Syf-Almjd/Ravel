@@ -33,7 +33,7 @@ SECRET_KEY_PATH = os.path.join(os.path.dirname(__file__), "data", ".secret_key")
 def load_or_create_secret(path: str = SECRET_KEY_PATH, environ=os.environ) -> str:
     """The signing secret: from the environment, else from the key file, which is created if it isn't there.
 
-    The file is opened for its owner only, and a file left open to others by an older version is closed.
+    The key file is created readable and writable by its owner only, and an existing key file is set to the same.
     A secret shorter than 32 characters stops the server instead of signing with it."""
     secret = environ.get("RAVEL_JWT_SECRET")
     if secret is None:
