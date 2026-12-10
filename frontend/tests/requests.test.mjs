@@ -51,3 +51,15 @@ test('a conversation the server refuses is not made up in the browser, and the r
     }
   }
 })
+
+test('a prompt in the address is put in the input box and never sent by itself', () => {
+  const chat = readFileSync(join(APP, 'pages/chat/[id].vue'), 'utf8')
+  const script = chat.slice(chat.indexOf('<script'))
+  const mounted = script.slice(script.indexOf('onMounted('), script.indexOf('watch(activeId'))
+  assert.ok(mounted.includes('route.query.init_prompt') && /promptInput\.value = initPrompt/.test(mounted), mounted)
+  assert.ok(!/handleFormSubmit|\$fetch|requestSubmit|\.click\(/.test(mounted), 'nothing is sent when the page opens')
+  // A message is sent only by the user: the form's submit button and the Enter key
+  assert.deepEqual([...script.matchAll(/handleFormSubmit\(/g)].length, 1)
+  assert.ok(/const handleEnterKey = [^]*?handleFormSubmit\(\)[^]*?\n}/.test(script))
+  assert.ok(chat.includes('@submit.prevent="handleFormSubmit"'))
+})
