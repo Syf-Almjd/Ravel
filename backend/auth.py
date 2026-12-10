@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 import bcrypt  # For secure password hashing (industry standard)
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
 
@@ -34,14 +34,17 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 # These define what data the API expects and returns.
 # Pydantic automatically validates the data types.
 
+MAX_EMAIL_CHARS = 254  # The longest an email address can be; a longer one is answered 422
+
+
 class RegisterRequest(BaseModel):
-    email: str
+    email: str = Field(max_length=MAX_EMAIL_CHARS)
     password: str
     display_name: str
 
 
 class LoginRequest(BaseModel):
-    email: str
+    email: str = Field(max_length=MAX_EMAIL_CHARS)
     password: str
 
 
