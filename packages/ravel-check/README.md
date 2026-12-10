@@ -203,18 +203,28 @@ What this does and does not give: it refuses a model file that was replaced or d
 ## How the rules are tested
 
 <!-- mutation:start -->
-Each guard has a test that turns the other stages off through `Policy`, so a block can only come from the stage under test (`tests/test_stages.py`). The model's load path, the Unicode classes, `Policy` and the `Verdict` contract have their own files.
+Each guard has a test that turns the other stages off through `Policy`, so a block can only come from the stage under test (`tests/test_stages.py`). The model's load path, the Unicode classes, `Policy` and the `Verdict` contract have their own files. Every word a blocklist rule can match with has its own sentence, and the ten rules are pinned as text.
 
 The tests were then checked by mutation: change one thing in the source, run the tests, and count the change as killed when a test fails. A change that no test notices is a guard nobody is testing.
 
-| Pass | Mutants | Killed | Survived |
-|---|---|---|---|
-| The 30 hand-written mutations from the review of this package (a guard removed, a limit moved by one, a direction swapped) | 30 | 30 | 0 |
-| Systematic, every single-point change to `__init__.py`, `sanitizer.py`, `guard.py` and `models/__init__.py` | 808 | 808 | 0 |
+| Pass | Mutants | Killed | Equivalent | Survived |
+|---|---|---|---|---|
+| The 30 hand-written mutations from the first review of this package (a guard removed, a limit moved by one, a direction swapped) | 30 | 30 | 0 | 0 |
+| Systematic, every single-point change to `__init__.py`, `sanitizer.py`, `guard.py` and `models/__init__.py` | 1033 | 1030 | 3 | 0 |
+| The blocklist's data file: each of the 67 words of the ten rules deleted in turn | 67 | 67 | 0 | 0 |
+| The blocklist's data file, other edits: each optional group dropped or made required, each rule made to never match, each rule dropped from its category or moved to another | 40 | 40 | 0 | 0 |
 
-Of the 808, 722 are killed by a failing test and 86 stop the package from importing, so no test can run. None timed out. No surviving mutant is claimed to be equivalent: there are none left to claim.
+Of the 1030 killed in the systematic pass, 939 are killed by a named failing test. The other 91 stop a test module from being collected: either the package no longer imports, or a `Policy(...)` built at the top of a test module raises. For those 91 the run shows that something broke, not which test guards it. None timed out.
 
-**What the systematic pass changes, one at a time:** a statement deleted; a comparison flipped or moved by one (`<` to `<=`); `and` swapped with `or`; one side of an `and`/`or` dropped; `not` added or removed; `True`, `False` and `None` swapped; a number moved up and down by one; a string emptied and changed (the text of f-strings included); a slice removed; a `return` emptied; one argument or keyword of a call dropped; one entry of a dict, set, list or tuple dropped. Type annotations and docstrings are not mutated, and an edit that leaves the program's text the same is not counted.
+**The three equivalent mutants**, each with the reason it cannot change behaviour:
+
+| Mutant | Why it is equivalent |
+|---|---|
+| The range U+FFF0 to U+FFF8 widened to U+FFF9 | U+FFF9 is already in the class through the next range, U+FFF9 to U+FFFB; `test_the_invisible_class_is_exactly_the_reviewed_one` compares the whole class and passes |
+| The range U+FFF9 to U+FFFB widened down to U+FFF8 | the same, from the other side |
+| `SHA256 = None`, the value used when the hash file cannot be imported, changed to `0` | every value that is not a dict is refused in the same way |
+
+**What the systematic pass changes, one at a time:** a statement deleted; a comparison flipped or moved by one (`<` to `<=`); `and` swapped with `or`; one side of an `and`/`or` dropped; `not` added or removed; `True`, `False` and `None` swapped; a number moved up and down by one; a string emptied and changed (the text of f-strings included); each edge of a character range moved by one in each direction; each member of a character class dropped; each alternative of a regex group dropped, and each optional group dropped and made required; a slice removed; a `return` emptied; one argument or keyword of a call dropped; one entry of a dict, set, list or tuple dropped. Type annotations and docstrings are not mutated, and an edit that leaves the program's text the same is not counted. It does not swap two names or two arguments.
 
 **The first round** had 831 mutants and 25 survivors. 7 were not changes at all (the mutator rewrote `""` as `''` and `0.0` as `0.0`; it no longer emits those). The other 18, and what was done about each:
 
@@ -232,7 +242,7 @@ Of the 808, 722 are killed by a failing test and 86 stop the package from import
 | `predict_proba(...)[0]` to `[-1]` | equivalent: one text gives one row | the source now unpacks `(proba,) = ...`, which fails on any other number of rows |
 | `zip(MODEL_FILES, raws, strict=True)`: `strict` dropped or set to False, 2 mutants | equivalent: both always have two items | `model()` now keeps the bytes in a dict keyed by file name, with no `zip` |
 
-So every equivalent mutant of the first round was removed by writing the simpler code it pointed at, and the second round, on the code as it is now, has no survivor.
+The same pass, run again after the second review's changes, had 9 survivors on the new code: 6 are now killed by new tests (the stage of the filler finding, the surrogate block's two edges, a split view of the wrong length, the whole text of the hash-file error) and 3 are the equivalents above.
 
 The mutation scripts are not part of the package. `backend/tests/test_parity.py` was checked the same way: a change made to only the server's wrappers, or to only the package, fails it.
 <!-- mutation:end -->
