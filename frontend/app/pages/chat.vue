@@ -172,7 +172,7 @@ watch(activeId, (newId) => {
 
 const handleCreateSession = async () => {
   const newConv = await createConversation('New Security Session', null, config.value.category)
-  navigateTo(`/chat/${newConv.id}`)
+  if (newConv) navigateTo(`/chat/${newConv.id}`)
 }
 
 const navigateToSession = (id) => {

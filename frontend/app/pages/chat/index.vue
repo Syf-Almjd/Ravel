@@ -38,7 +38,7 @@ const chatConfig = useState('chat_config')
 
 const selectPrompt = async (promptText) => {
   const newConv = await createConversation('New Security Session', null, chatConfig.value.category)
-  navigateTo(`/chat/${newConv.id}?init_prompt=${encodeURIComponent(promptText)}`)
+  if (newConv) navigateTo(`/chat/${newConv.id}?init_prompt=${encodeURIComponent(promptText)}`)
 }
 </script>
 

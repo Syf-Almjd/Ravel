@@ -237,14 +237,21 @@ def save_memory(
     return memory
 
 
+def active_memory_count(db: DBSession, user_id: str) -> int:
+    """How many memories this account keeps."""
+    return db.query(Memory).filter(Memory.user_id == user_id, Memory.is_active == True).count()
+
+
 def save_extracted_memories(
     db: DBSession,
     user_id: str,
     extracted: list[dict],
     template_id: str | None = None,
     conversation_id: str | None = None,
+    *,
+    room: int,
 ):
-    """Save a batch of extracted memories, skipping duplicates.
+    """Save a batch of extracted memories, skipping duplicates, and no more than `room` of them.
 
     Compares against existing memories (case-insensitive) to avoid
     storing the same fact twice."""
@@ -256,6 +263,8 @@ def save_extracted_memories(
 
     saved_count = 0
     for mem_dict in extracted:
+        if saved_count >= room:
+            break  # The account's memory limit is reached
         content = mem_dict["content"].strip()
         if content.lower() in existing_contents:
             continue  # Skip duplicate — we already know this
@@ -332,11 +341,13 @@ def import_memories_markdown(
     db: DBSession,
     user_id: str,
     md_content: str,
+    *,
+    room: int,
 ) -> int:
     """Import memories from a Markdown file (previously exported).
 
     Parses the ### section headers to determine memory type,
-    then imports each - bullet point as a memory.
+    then imports each - bullet point as a memory, and no more than `room` of them.
     A line that is over the length limit, or that a prompt would be blocked for, is skipped.
     Returns the count of successfully imported memories."""
     imported = 0
@@ -362,7 +373,7 @@ def import_memories_markdown(
             continue
 
         # Parse bullet points as memories
-        if current_type and line.startswith("- "):
+        if current_type and line.startswith("- ") and imported < room:
             content = line[2:].strip()
             # Extract importance annotation if present
             importance = 0.5

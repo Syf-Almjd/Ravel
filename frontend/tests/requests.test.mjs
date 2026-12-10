@@ -39,3 +39,15 @@ test('a refused chat message shows the reason the server gives', () => {
   const chat = readFileSync(join(APP, 'pages/chat/[id].vue'), 'utf8')
   assert.ok(/err\.data\?\.detail/.test(chat), 'the chat page shows err.data.detail')
 })
+
+test('a conversation the server refuses is not made up in the browser, and the reason is shown', () => {
+  const store = readFileSync(join(APP, 'composables/useStore.ts'), 'utf8')
+  const create = store.slice(store.indexOf('const createConversation'), store.indexOf('const deleteConversation'))
+  assert.ok(/showAlert\(err\.data\?\.detail/.test(create), 'the server\'s reason is shown')
+  assert.ok(/return null/.test(create) && !/unshift\(fallback/i.test(create), 'nothing is made up')
+  for (const [name, text] of sources()) {
+    for (const call of text.matchAll(/const (\w+) = await createConversation\([^\n]*\n([^\n]*)/g)) {
+      assert.ok(call[2].includes(`if (${call[1]})`), `${name} checks the conversation was made`)
+    }
+  }
+})
