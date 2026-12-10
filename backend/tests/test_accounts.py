@@ -49,9 +49,20 @@ def test_an_existing_account_is_left_as_it_is(db_session, regular_user):
     assert (user.role, user.password_hash) == ("user", before)
 
 
-@pytest.mark.parametrize(("email", "password"), [(None, None), ("", ""), ("owner@example.com", None), (None, GOOD)])
-def test_without_both_settings_no_admin_is_made(db_session, email, password):
+@pytest.mark.parametrize(("email", "password"), [(None, None), ("", "")])
+def test_without_the_admin_settings_no_admin_is_made(db_session, email, password):
     assert auth.ensure_admin(db_session, email, password) is False
+    assert db_session.query(User).count() == 0
+
+
+@pytest.mark.parametrize(
+    ("email", "password", "missing"),
+    [("owner@example.com", None, "RAVEL_ADMIN_PASSWORD"), ("owner@example.com", "", "RAVEL_ADMIN_PASSWORD"),
+     (None, GOOD, "RAVEL_ADMIN_EMAIL"), ("", GOOD, "RAVEL_ADMIN_EMAIL")],
+)
+def test_one_admin_setting_without_the_other_stops_the_server(db_session, email, password, missing):
+    with pytest.raises(ValueError, match=f"{missing} is not set"):
+        auth.ensure_admin(db_session, email, password)
     assert db_session.query(User).count() == 0
 
 
@@ -62,7 +73,8 @@ def test_an_admin_setting_that_would_not_pass_registration_stops_the_server(db_s
     assert db_session.query(User).count() == 0
 
 
-def test_the_server_makes_the_admin_when_it_starts(db_session, monkeypatch):
+def start(db_session, monkeypatch, **settings):
+    """Start the server, with the test's database session and these admin settings."""
     from fastapi.testclient import TestClient
 
     class Kept:
@@ -72,11 +84,32 @@ def test_the_server_makes_the_admin_when_it_starts(db_session, monkeypatch):
 
     monkeypatch.setattr(database, "SessionLocal", Kept)
     monkeypatch.setattr(database, "init_db", lambda: None)
-    monkeypatch.setenv("RAVEL_ADMIN_EMAIL", "owner@example.com")
-    monkeypatch.setenv("RAVEL_ADMIN_PASSWORD", GOOD)
+    for name in ("RAVEL_ADMIN_EMAIL", "RAVEL_ADMIN_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
     with TestClient(sys.modules["app"].app):
         pass
+
+
+def test_the_server_makes_the_admin_when_it_starts(db_session, monkeypatch):
+    start(db_session, monkeypatch, RAVEL_ADMIN_EMAIL="owner@example.com", RAVEL_ADMIN_PASSWORD=GOOD)
     assert db_session.query(User).filter_by(email="owner@example.com").one().role == "admin"
+
+
+def test_the_server_warns_when_it_starts_without_the_admin_settings(db_session, monkeypatch, caplog):
+    start(db_session, monkeypatch)
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD are not set" in w for w in warnings), warnings
+    assert db_session.query(User).count() == 0
+
+
+@pytest.mark.parametrize(("name", "missing"), [("RAVEL_ADMIN_EMAIL", "RAVEL_ADMIN_PASSWORD"), ("RAVEL_ADMIN_PASSWORD", "RAVEL_ADMIN_EMAIL")])
+def test_the_server_does_not_start_with_one_admin_setting(db_session, monkeypatch, name, missing):
+    value = "owner@example.com" if name == "RAVEL_ADMIN_EMAIL" else GOOD
+    with pytest.raises(ValueError, match=f"{missing} is not set"):
+        start(db_session, monkeypatch, **{name: value})
+    assert db_session.query(User).count() == 0
 
 
 @pytest.mark.parametrize("password", ["", "1234567", "é" * 37, "p" * 73])

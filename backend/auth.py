@@ -113,9 +113,13 @@ def ensure_admin(db: DBSession, email: str | None, password: str | None) -> bool
     """Make the admin account the deployment names (RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD), if it isn't there.
 
     This is the only way an account starts as an admin; registering never makes one. An account that already
-    has this email is left as it is. Returns True when the account was made."""
-    if not email or not password:
+    has this email is left as it is. Returns True when the account was made, and False when neither setting is set.
+    Raises ValueError when only one of the two is set, or when they would not pass registration."""
+    if not email and not password:
         return False
+    if not email or not password:
+        missing = "RAVEL_ADMIN_PASSWORD" if email else "RAVEL_ADMIN_EMAIL"
+        raise ValueError(f"{missing} is not set: set both RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD, or neither")
     email = email.lower().strip()
     valid, message = _validate_password(password)
     if not _validate_email(email) or not valid:
