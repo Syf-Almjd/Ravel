@@ -54,7 +54,7 @@
 
       <div class="drawer-content">
         <!-- Raw Mode Switch -->
-        <div class="raw-toggle-card card">
+        <div v-if="isAdmin" class="raw-toggle-card card">
           <label class="checkbox-label">
             <input type="checkbox" v-model="config.raw_mode" class="form-checkbox" />
             <span class="raw-label-text">Raw Mode (Bypass Ravel)</span>
@@ -68,7 +68,7 @@
             <div class="toggle-item-header">
               <span class="policy-title">GUARD-SLM Shield</span>
               <label class="switch-toggle">
-                <input type="checkbox" v-model="config.enable_guard" :disabled="config.raw_mode" />
+                <input type="checkbox" v-model="config.enable_guard" :disabled="config.raw_mode || !isAdmin" />
                 <span class="slider"></span>
               </label>
             </div>
@@ -128,6 +128,8 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 const { sortedConversations, createConversation, deleteConversation, fetchConversations, updateConversationCategory, showConfirm } = useStore()
+// Only an admin can switch the guard off; the server keeps it on for everyone else
+const { isAdmin } = useAuth()
 const route = useRoute()
 
 const searchQuery = ref('')

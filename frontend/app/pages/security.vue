@@ -7,7 +7,7 @@
         <p>Monitor real-time threat prevention logs, inspect granular pipeline latencies, and export compliance audit logs.</p>
       </div>
       <div class="banner-actions">
-        <button class="btn btn-danger hover-lift" @click="handleResetMetrics">Reset Telemetry Metrics</button>
+        <button v-if="isAdmin" class="btn btn-danger hover-lift" @click="handleResetMetrics">Reset Telemetry Metrics</button>
       </div>
     </div>
 
@@ -222,7 +222,7 @@
 import { ref, computed, onMounted, reactive } from 'vue'
 
 const config = useRuntimeConfig()
-const { authHeaders } = useAuth()
+const { authHeaders, isAdmin } = useAuth()
 const { showConfirm } = useStore()
 
 const isLoading = ref(true)
