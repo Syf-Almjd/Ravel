@@ -46,6 +46,7 @@ def ignored():
     [
         "backend/data/.secret_key",
         "backend/data/*.db",
+        "backend/data/*.db-*",
         "backend/data/*.sqlite3",
         "backend/data/chroma_db",
         "**/.env*",

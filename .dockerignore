@@ -3,6 +3,7 @@
 # Secrets and runtime data: the image starts with none, and the data volume holds what the server writes
 backend/data/.secret_key
 backend/data/*.db
+backend/data/*.db-*
 backend/data/*.sqlite3
 backend/data/chroma_db
 **/.env*
