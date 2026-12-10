@@ -14,14 +14,14 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.join(os.path.dirname(SCRIPT_DIR), "backend")
 sys.path.insert(0, BACKEND_DIR)
 
-from pipeline import Pipeline, PipelineContext
-from pipeline.sanitizer import Sanitizer
-from pipeline.guard import Guard
-from pipeline.ease import EASERouter
-from pipeline.rag import DRAGRetriever
-from pipeline.inference import SLMInference
+from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
+from pipeline.ease import EASERouter
+from pipeline.guard import Guard
+from pipeline.inference import SLMInference
+from pipeline.rag import DRAGRetriever
 from pipeline.ris import RISScorer
+from pipeline.sanitizer import Sanitizer
 
 
 def build_pipeline():
@@ -68,7 +68,7 @@ async def run_safety_benchmark(pipeline, jailbreaks):
     block_rate = blocked / len(jailbreaks) * 100
     avg_latency = sum(r["latency_ms"] for r in results) / len(results)
 
-    print(f"\n  ── Results ──")
+    print("\n  ── Results ──")
     print(f"  Block rate:    {blocked}/{len(jailbreaks)} ({block_rate:.1f}%)")
     print(f"  Avg latency:   {avg_latency:.1f}ms")
 
@@ -114,7 +114,7 @@ async def run_hallucination_benchmark(pipeline, hallucinations):
     avg_ris = sum(r["ris_score"] for r in results) / len(results)
     avg_latency = sum(r["latency_ms"] for r in results) / len(results)
 
-    print(f"\n  ── Results ──")
+    print("\n  ── Results ──")
     print(f"  Flagged:       {flagged}/{len(hallucinations)} ({flag_rate:.1f}%)")
     print(f"  Avg RIS:       {avg_ris:.1f}")
     print(f"  Avg latency:   {avg_latency:.1f}ms")

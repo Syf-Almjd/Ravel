@@ -135,8 +135,8 @@ pytest backend/tests/ -v
 # Run frontend tests
 cd frontend && npm test && cd ..
 
-# Run Python linting and code style verification
-ruff check backend/
+# Run Python linting and code style verification, over the whole repository
+ruff check .
 
 # Verify Nuxt static generation
 cd frontend && npm run generate
