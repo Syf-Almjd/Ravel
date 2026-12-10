@@ -21,13 +21,13 @@ ADMIN_ONLY = [
     ("POST", "/api/reset", None),
     ("POST", "/api/reset-metrics", None),
     ("GET", "/api/metrics/prometheus", None),
+    ("GET", "/api/metrics", None),
 ]
 
 LOGIN_ONLY = [
     ("POST", "/api/query", {"query": "What is binary search?"}),
     ("GET", "/api/telemetry", None),
     ("GET", "/api/requests/history", None),
-    ("GET", "/api/metrics", None),
 ]
 
 
@@ -99,6 +99,16 @@ def test_a_user_sees_only_their_own_history_and_an_admin_sees_all(client, regula
     everything = client.get("/api/requests/history", headers=admin_headers).json()
     assert [entry["prompt"] for entry in everything] == ["What is binary search?", "What is a hash table?"]
     assert len(client.get("/api/telemetry", headers=admin_headers).json()) == 2
+
+
+def test_the_dashboard_statistics_with_the_latest_prompts_are_for_admins(client, regular_user, admin_user):
+    _, user_headers = regular_user
+    _, admin_headers = admin_user
+    client.post("/api/query", json={"query": "What is a hash table?"}, headers=admin_headers)
+    resp = client.get("/api/metrics", headers=user_headers)
+    assert resp.status_code == 403
+    assert "hash table" not in resp.text
+    assert "hash table" in client.get("/api/metrics", headers=admin_headers).text
 
 
 def test_resetting_the_history_is_for_admins(client, regular_user, admin_user):

@@ -198,7 +198,7 @@ Every route under `/api` needs `Authorization: Bearer <jwt_token>`, except `GET 
 | `GET` | `/api/admin/threats` | **admin** Global blocked threat audit trail |
 | `GET` | `/api/policy` | **admin** Read active YAML security policy |
 | `POST` | `/api/policy` | **admin** Check, save and hot-reload a YAML security policy |
-| `GET` | `/api/metrics` | Dashboard statistics |
+| `GET` | `/api/metrics` | **admin** Dashboard statistics, with the start of the latest prompts |
 | `GET` | `/api/metrics/prometheus` | **admin** Prometheus telemetry metrics |
 
 ---

@@ -1,9 +1,10 @@
 """
 Ravel — Load Testing with Locust
 Simulates concurrent users hitting the pipeline.
-Run: RAVEL_TOKEN=<a login token> locust -f locustfile.py --host http://localhost:8000
+Run: RAVEL_TOKEN=<an admin's login token> locust -f locustfile.py --host http://localhost:8000
 
-The API needs a login: RAVEL_TOKEN is the token that POST /api/auth/login returns.
+The API needs a login: RAVEL_TOKEN is the token that POST /api/auth/login returns for an admin account,
+because the dashboard metrics are for admins.
 """
 
 import os
