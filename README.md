@@ -151,7 +151,7 @@ The server is configured by environment variables, set where it is deployed.
 | Variable | Default | What it sets |
 |---|---|---|
 | `RAVEL_ADMIN_EMAIL`, `RAVEL_ADMIN_PASSWORD` | none | The admin account, made at startup if no account has that email. Without them there is no admin (registering always makes a user) and the server says so at startup; with only one of the two it does not start. An existing account with that email is left as it is: when it is not an admin, the server logs a warning, and when there is also no admin account, it does not start (set another email). |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | The Ollama server every query, chat and health check calls. A request can name a model on it, never another address. |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | The Ollama server every query, chat and health check calls. A request can name only a model the admin allows on it (see Admin settings), never another address. |
 | `RAVEL_JWT_SECRET` | a key file | The key that signs login tokens, 32 characters or more. Without it the server writes one to `backend/data/.secret_key`, readable by the server's user only. |
 | `RAVEL_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | The web origins, other than the server's own, whose pages may call the API from a browser. The built frontend is served by the server itself and needs none. A wildcard is refused. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where `python app.py` listens. |
@@ -160,7 +160,7 @@ The server is configured by environment variables, set where it is deployed.
 
 **Login limits.** One client address can make 5 login attempts a minute; the next is answered 429. On each account, failed logins are counted for 15 minutes. After 5 of them, the next attempt has to wait 1 second after the last failure, and the wait doubles with each new failure, up to 5 minutes; an attempt that comes sooner is answered 429 with a `Retry-After` header, and its password is not checked. An address that has had no failed login on that account in those 15 minutes does not wait, so failed logins from somewhere else don't keep the owner out. Once an account has had 20 failed logins in 15 minutes, every address waits. An email with no account is counted and answered the same way. A password change (`PUT /api/auth/me`) checks the current password under the same limits, and a wrong one counts as a failed login on the account.
 
-**Admin settings.** On the Admin page, an admin sets whether new accounts can register (when closed, registering is answered 403), the most conversations and the most memories one account can have (1 to 100,000; at the limit a new conversation or memory is answered 403, and an import or the memories taken from chats stop there), whether memories are taken from chats, and the default model, which a request that names no model is sent to. A setting the server doesn't know, or a value that isn't valid, is answered 400 and nothing is saved. The guard's threshold is set in the security policy.
+**Admin settings.** On the Admin page, an admin sets whether new accounts can register (when closed, registering is answered 403), the most conversations and the most memories one account can have (1 to 100,000; at the limit a new conversation or memory is answered 403, and an import or the memories taken from chats stop there), whether memories are taken from chats, the default model, which a request that names no model is sent to, and the other models a request may name (up to 20; by default none, so only the default model). A request that names any other model is answered 400, admins' requests included. A setting the server doesn't know, or a value that isn't valid, is answered 400 and nothing is saved. The guard's threshold is set in the security policy.
 
 An account that is not an admin can send 20 prompts a minute to the model, through `/api/query` and `/api/chat` together. The counts are kept in the server process, so run one process, and when the server is behind a reverse proxy tell uvicorn which proxy to trust for the client address (`--forwarded-allow-ips`, or the `FORWARDED_ALLOW_IPS` environment variable, which `docker-compose.yml` passes on).
 
@@ -187,6 +187,7 @@ Registering an email that already has an account is answered 409. Registering lo
 | `POST` | `/api/chat` | Main shielded conversation route with stage flags (only an admin can switch the guard off) |
 | `POST` | `/api/query` | Single-turn prompt submission through the security pipeline |
 | `POST` | `/api/query/raw` | **admin** Bypass security pipeline for red-team benchmarking |
+| `GET` | `/api/models` | The models a request may name, the default first |
 | `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open) |
 | `GET` | `/api/telemetry` | Latency metrics of the caller's own requests; of every request for an admin |
 | `GET` | `/api/requests/history` | The caller's own processed queries; every query for an admin |

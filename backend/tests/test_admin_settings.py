@@ -50,6 +50,7 @@ def test_the_settings_are_answered_as_they_are_enforced(client, admin_user):
     _, headers = admin_user
     assert client.get("/api/admin/settings", headers=headers).json() == {
         "default_model": config.MODEL_NAME,
+        "allowed_models": [],
         "registration_enabled": True,
         "max_conversations_per_user": 100,
         "max_memories_per_user": 500,

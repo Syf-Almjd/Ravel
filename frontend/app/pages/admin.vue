@@ -244,6 +244,11 @@
             </div>
 
             <div class="form-group">
+              <label class="form-label" for="allowedModels">Other Models Users May Choose (comma-separated)</label>
+              <input v-model="adminSettingsForm.allowed_models" type="text" id="allowedModels" class="form-control" placeholder="e.g. llama3.2:1b, qwen2.5:1.5b" />
+            </div>
+
+            <div class="form-group">
               <label class="form-label" for="maxConv">Max Conversations Per User Account</label>
               <input v-model.number="adminSettingsForm.max_conversations_per_user" type="number" min="1" max="100000" step="1" id="maxConv" class="form-control" required />
             </div>
@@ -333,6 +338,7 @@ const globalRequests = ref([])
 // The server's settings, by the names the server uses (GET and PUT /api/admin/settings)
 const adminSettingsForm = reactive({
   default_model: '',
+  allowed_models: '', // edited as text, sent as a list
   registration_enabled: true,
   max_conversations_per_user: 100,
   max_memories_per_user: 500,
@@ -365,7 +371,7 @@ const loadAdminData = async () => {
 
     // Fetch global settings overrides
     const settingsData = await $fetch(`${config.public.apiBase}/api/admin/settings`, { headers })
-    Object.assign(adminSettingsForm, settingsData)
+    Object.assign(adminSettingsForm, settingsData, { allowed_models: settingsData.allowed_models.join(', ') })
 
   } catch (err) {
     console.error('Failed to load administrative vault:', err)
@@ -460,7 +466,10 @@ const saveAdminSettings = async () => {
         'Content-Type': 'application/json',
         ...authHeaders()
       },
-      body: adminSettingsForm
+      body: {
+        ...adminSettingsForm,
+        allowed_models: adminSettingsForm.allowed_models.split(',').map((name) => name.trim()).filter(Boolean)
+      }
     })
     await showAlert('Global administrative defaults saved successfully!', 'Success')
   } catch (err) {

@@ -72,3 +72,13 @@ test('a logout the server could not complete is reported, and the login is kept 
   const sidebar = readFileSync(join(APP, 'components/Sidebar.vue'), 'utf8')
   assert.ok(/const failure = await logout\(\)[^]*?showConfirm\([^]*?clearAuth\(\)/.test(sidebar), 'the user is asked')
 })
+
+test('the model choices come from the server, and a choice it does not allow is not sent', () => {
+  const topbar = readFileSync(join(APP, 'components/Topbar.vue'), 'utf8')
+  assert.ok(/v-for="name in models\.allowed"/.test(topbar) && !/<option value=/.test(topbar), 'no model list is written into the page')
+  const store = readFileSync(join(APP, 'composables/useStore.ts'), 'utf8')
+  assert.ok(store.includes('/api/models'), 'the store reads the allowed models')
+  assert.ok(/models\.value\.allowed\.includes\(settings\.value\.selectedModel\) \? settings\.value\.selectedModel : null/.test(store))
+  const chat = readFileSync(join(APP, 'pages/chat/[id].vue'), 'utf8')
+  assert.ok(/model_name: chosenModel\(\)/.test(chat) && !/selectedModel/.test(chat), 'the chat sends only an allowed choice')
+})
