@@ -1,5 +1,6 @@
 """
-The open health check asks the model server at most once every few seconds, and names the model only after a login.
+The open health check asks the model server at most once every few seconds, names no model, and uses no database
+connection, so it answers while every connection is in use.
 """
 
 import sys
@@ -9,7 +10,7 @@ import types
 import httpx
 import pytest
 
-import config
+import database
 
 
 @pytest.fixture
@@ -70,18 +71,19 @@ def test_an_unreachable_model_server_is_reported_and_remembered(client, monkeypa
     assert [connected(client) for _ in range(3)] == [False] * 3
 
 
-def test_the_model_is_named_only_to_a_logged_in_caller(client, regular_user, model_server):
+def test_the_health_check_names_no_model_logged_in_or_not(client, regular_user, model_server):
     _, headers = regular_user
-    assert client.get("/api/health").json() == {"status": "healthy", "ollama_connected": True}
-    assert client.get("/api/health", headers={"Authorization": "Bearer not-a-token"}).json() == {
-        "status": "healthy", "ollama_connected": True,
-    }
-    assert client.get("/api/health", headers=headers).json() == {
-        "status": "healthy", "ollama_connected": True, "model": config.MODEL_NAME,
-    }
+    for given in ({}, {"Authorization": "Bearer not-a-token"}, headers):
+        assert client.get("/api/health", headers=given).json() == {"status": "healthy", "ollama_connected": True}
 
 
-def test_the_model_named_is_the_default_the_admin_set(client, admin_user, model_server):
-    _, headers = admin_user
-    assert client.put("/api/admin/settings", json={"default_model": "llama3.2:1b"}, headers=headers).status_code == 200
-    assert client.get("/api/health", headers=headers).json()["model"] == "llama3.2:1b"
+def test_the_health_check_answers_when_no_database_connection_can_be_had(client, regular_user, model_server):
+    _, headers = regular_user
+
+    def no_connection():
+        raise TimeoutError("no database connection is free")
+        yield
+
+    app = sys.modules["app"].app
+    app.dependency_overrides[database.get_db] = no_connection
+    assert client.get("/api/health", headers=headers).json() == {"status": "healthy", "ollama_connected": True}

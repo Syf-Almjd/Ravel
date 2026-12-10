@@ -35,10 +35,19 @@ os.makedirs(DATA_DIR, exist_ok=True)  # Create the data folder if it doesn't exi
 DB_PATH = os.path.join(DATA_DIR, "ravel.db")
 DATABASE_URL = f"sqlite:///{DB_PATH}"  # SQLite connection string (points to a local file)
 
+# Route handlers run their database work in FastAPI's worker threads, this many (the app sets the thread limit).
+# A request keeps its connection from its first query until it ends, also while it waits for a thread, so the
+# pool keeps a connection for each worker thread and never makes a request wait for one: past that it opens
+# another (an SQLite connection is a file handle). A thread waiting on a connection held by a request that is
+# itself waiting for a thread could otherwise stall every request.
+WORKER_THREADS = 40
+
 # The engine is SQLAlchemy's connection to the database
 engine = create_engine(
     DATABASE_URL,
     connect_args={"check_same_thread": False},  # Needed for SQLite + FastAPI (multi-threaded)
+    pool_size=WORKER_THREADS,
+    max_overflow=-1,  # No limit: a request never waits for a connection
     echo=False,  # Set to True to see all SQL queries printed (useful for debugging)
 )
 

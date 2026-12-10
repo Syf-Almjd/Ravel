@@ -178,7 +178,7 @@ def _user_to_response(user: User) -> UserResponse:
 # ─── Routes ──────────────────────────────────────────────────
 
 @router.post("/register", response_model=AuthResponse)
-async def register(body: RegisterRequest, request: Request, db: DBSession = Depends(get_db)):
+def register(body: RegisterRequest, request: Request, db: DBSession = Depends(get_db)):
     """Create a new account, always with the role "user". The admin account comes from the deployment."""
     # Prevent spam — limit how many registrations per address
     check_rate_limit(client_address(request))
@@ -239,7 +239,7 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
 
 
 @router.post("/login", response_model=AuthResponse)
-async def login(body: LoginRequest, request: Request, db: DBSession = Depends(get_db)):
+def login(body: LoginRequest, request: Request, db: DBSession = Depends(get_db)):
     """Authenticate with email and password. Returns a JWT token on success."""
     # Limit the attempts made from one address, and make an account wait between attempts after failed logins
     email = body.email.lower().strip()
@@ -278,7 +278,7 @@ async def login(body: LoginRequest, request: Request, db: DBSession = Depends(ge
 
 
 @router.post("/logout")
-async def logout(request: Request, user: User = Depends(require_auth), db: DBSession = Depends(get_db)):
+def logout(request: Request, user: User = Depends(require_auth), db: DBSession = Depends(get_db)):
     """Log out by revoking this session, so its token can't be used again. Answers 500 when it could not be revoked."""
     try:
         revoked = db.query(SessionModel).filter_by(token_jti=request.state.session_jti).update({SessionModel.revoked: True})
@@ -291,13 +291,13 @@ async def logout(request: Request, user: User = Depends(require_auth), db: DBSes
 
 
 @router.get("/me", response_model=UserResponse)
-async def get_profile(user: User = Depends(require_auth)):
+def get_profile(user: User = Depends(require_auth)):
     """Return the profile of the currently logged-in user."""
     return _user_to_response(user)
 
 
 @router.put("/me", response_model=UserResponse)
-async def update_profile(
+def update_profile(
     body: UpdateProfileRequest,
     request: Request,
     user: User = Depends(require_auth),
