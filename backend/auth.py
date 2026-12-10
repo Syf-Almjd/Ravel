@@ -330,7 +330,12 @@ async def update_profile(
     if body.new_password:
         if not body.current_password:
             raise HTTPException(400, "Current password is required to set a new password")
+        # The same limits as a login: per address, and a wait on the account after failed checks
+        address = client_address(request)
+        check_rate_limit(address)
+        check_login_wait(user.email, address)
         if not _verify_password(body.current_password, user.password_hash):
+            record_failed_login(user.email, address)
             raise HTTPException(400, "Current password is incorrect")
         valid, msg = _validate_password(body.new_password)
         if not valid:
