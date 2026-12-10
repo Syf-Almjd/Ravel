@@ -4,6 +4,7 @@ Handles user registration, login, logout, and profile updates.
 All routes are prefixed with /api/auth.
 """
 
+import ipaddress
 import logging
 import re  # For email validation regex
 import uuid  # For generating unique user IDs
@@ -119,8 +120,19 @@ _NO_ACCOUNT_HASH = bcrypt.hashpw(b"no account", bcrypt.gensalt(12)).decode("utf-
 
 
 def client_address(request: Request) -> str:
-    """The address the request came from, as the server (or the proxy it trusts) reports it."""
-    return request.client.host if request.client else "unknown"
+    """The address the request came from, as the server (or the proxy it trusts) reports it, which the limits per
+    address count. An IPv6 address counts as its /64 network, the block one network is usually given, so that the
+    limits apply to the whole block; an IPv4 address written as IPv6 (::ffff:a.b.c.d) counts as that IPv4 address."""
+    host = request.client.host if request.client else "unknown"
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if ip.version == 4:
+        return str(ip)
+    if ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    return str(ipaddress.ip_network((ip, 64), strict=False))
 
 
 def ensure_admin(db: DBSession, email: str | None, password: str | None) -> bool:
