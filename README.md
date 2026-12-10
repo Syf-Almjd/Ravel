@@ -74,6 +74,10 @@ Pull an SLM model into the Ollama container:
 docker compose exec ollama ollama pull gemma3:1b
 ```
 
+#### After upgrading an existing deployment
+1. Rotate the token signing key: set a new `RAVEL_JWT_SECRET` of 32 characters or more, or delete the old key file so that a new one is written (`docker compose exec ravel rm /app/backend/data/.secret_key`, then `docker compose restart ravel`; without Docker, delete `backend/data/.secret_key` and restart the server). Everyone logs in again.
+2. Review the admin accounts on the Admin page, and set any account that should not be an admin back to a user.
+
 ---
 
 ### Option B: Local Development Setup
