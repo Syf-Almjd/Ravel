@@ -44,6 +44,11 @@ def test_by_default_only_the_configured_model_is_allowed(client, regular_user):
     assert client.get("/api/models", headers=headers).json() == {"default": config.MODEL_NAME, "allowed": [config.MODEL_NAME]}
 
 
+def test_the_models_are_listed_only_after_a_login(client):
+    assert client.get("/api/models").status_code == 401
+    assert client.get("/api/models", headers={"Authorization": "Bearer not-a-token"}).status_code == 401
+
+
 @pytest.mark.parametrize("path", ["/api/query", "/api/chat"])
 def test_a_model_that_is_not_allowed_is_refused_before_anything_is_sent_or_saved(client, regular_user, db_session, models, path):
     _, headers = regular_user

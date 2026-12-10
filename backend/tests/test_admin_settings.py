@@ -105,6 +105,19 @@ def test_an_account_keeps_no_more_memories_than_the_admin_allows(client, admin_u
     assert client.post("/api/memories", json=add, headers=headers).status_code == 200
 
 
+def test_an_account_over_a_lowered_memory_limit_adds_none(client, admin_user, regular_user, db_session):
+    _, admin_headers = admin_user
+    user, headers = regular_user
+    add = {"memory_type": "fact", "content": ORDINARY}
+    assert [client.post("/api/memories", json=add, headers=headers).status_code for _ in range(3)] == [200] * 3
+    assert put(client, admin_headers, max_memories_per_user=1).status_code == 200
+    assert client.post("/api/memories", json=add, headers=headers).status_code == 403
+    md = "### Facts\n- Uses Python\n"
+    resp = client.post("/api/memories/import", files={"file": ("m.md", md, "text/markdown")}, headers=headers)
+    assert resp.json()["message"] == "Successfully imported 0 memories"
+    assert memory.active_memory_count(db_session, user.id) == 3
+
+
 def test_memories_are_taken_from_chats_only_when_the_admin_allows(client, admin_user, regular_user, models, monkeypatch):
     app_module = sys.modules["app"]
     runs = []
