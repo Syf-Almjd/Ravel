@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { renderMarkdown } from '../app/utils/markdown.js'
+import { onlyRendererMarkup, renderMarkdown } from '../app/utils/markdown.js'
 
 // Every tag in the output has to be one the renderer writes for Markdown, with only the attributes it writes.
 // Text from the message is escaped, so a "<" in the output can only come from the renderer.
@@ -9,12 +9,16 @@ const PLAIN = new Set(['p', 'strong', 'em', 'del', 'code', 'pre', 'ul', 'ol', 'l
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'th', 'td'])
 const LINK = /^ href="(https?:\/\/|mailto:)[^"<>]*" target="_blank" rel="noopener noreferrer nofollow"$/
 const CODE = /^( class="language-[\w-]+")?$/
+const CELL = /^( align="(left|center|right)")?$/
+const LIST = /^( start="\d+")?$/
 
 const assertSafe = (out) => {
   for (const [tag, close, name, attributes] of out.matchAll(/<(\/?)([^\s>\/]*)([^>]*)>/g)) {
     if (close) continue
     if (name === 'a') assert.match(attributes, LINK, tag)
     else if (name === 'code') assert.match(attributes, CODE, tag)
+    else if (name === 'th' || name === 'td') assert.match(attributes, CELL, tag)
+    else if (name === 'ol') assert.match(attributes, LIST, tag)
     else assert.ok(PLAIN.has(name) && attributes === '', `unexpected markup ${tag} in ${out}`)
   }
   assert.equal((out.match(/</g) || []).length, (out.match(/<\/?[a-z0-9]+( [^>]*)?>/g) || []).length, out)
@@ -132,3 +136,84 @@ for (const image of ['![chart](https://example.com/p.png?q=secret)', '![x](javas
 test('the description of an image is escaped', () => {
   assert.equal(renderMarkdown('![a"b<c](https://example.com/p.png)').trim(), '<p>a&quot;b&lt;c</p>')
 })
+
+// After an inline <pre>, <code>, <kbd> or <script> the Markdown reader treats what follows as raw text.
+// Whatever comes before it, and in whichever case, the rest of the message is still escaped.
+const RAW_TAGS = ['pre', 'code', 'kbd', 'script', 'PRE', 'Code', 'KBD', 'ScRiPt', 'textarea', 'style', 'title',
+  'xmp', 'noscript', 'iframe', 'a href="https://example.com"', 'code class="x"']
+const PAYLOADS = ['<img/src=x onerror=alert(1)>', '<svg/onload=alert(1)>', '<img src=x onerror=alert(1)>']
+const LAYOUTS = [
+  (tag, payload) => `x <${tag}> ${payload}`,
+  (tag, payload) => `<${tag}>${payload}`,
+  (tag, payload) => `x <${tag}>\n\n${payload}`,
+  (tag, payload) => `x <${tag}>\n\nmore text\n\n- ${payload}`,
+  (tag, payload) => `x <${tag}>y</${tag}> ${payload}`,
+  (tag, payload) => `- <${tag}> ${payload}`,
+  (tag, payload) => `# <${tag}> ${payload}`,
+  (tag, payload) => `> <${tag}> ${payload}`,
+  (tag, payload) => `**<${tag}>** ${payload}`,
+  (tag, payload) => `| a |\n|---|\n| <${tag}> ${payload} |`,
+  (tag, payload) => `[<${tag}>](https://example.com) ${payload}`,
+  (tag, payload) => `x <${tag}> [link](https://example.com) ${payload}`,
+  (tag, payload) => `x <${tag}> \\${payload}`
+]
+
+for (const tag of RAW_TAGS) {
+  test(`what follows an inline <${tag}> is still escaped`, () => {
+    for (const layout of LAYOUTS) {
+      for (const payload of PAYLOADS) {
+        const message = layout(tag, payload)
+        const out = renderMarkdown(message)
+        assertSafe(out)
+        assert.doesNotMatch(out, /<(img|svg|script|iframe|textarea|style|title|xmp|noscript|pre|kbd)\b/i, `${message} -> ${out}`)
+      }
+    }
+  })
+}
+
+test('every leaf of text is escaped, in each kind of block', () => {
+  const pieces = [
+    '# h <b/x>', '## h <b/x>', '- l <b/x>', '1. l <b/x>', '3. l <b/x>', '> q <b/x>',
+    '| <b/x> | b |\n|:--|:-:|\n| <i/c> | d |', '`<b/x>`', '```\n<b/x>\n```', '    <b/x>',
+    '*<b/x>*', '~~<b/x>~~', '\\<b/x>', 'a  \n<b/x>'
+  ]
+  for (const piece of pieces) {
+    const out = renderMarkdown(`x <code>\n\n${piece}`)
+    assertSafe(out)
+    assert.doesNotMatch(out, /<(b|i)\b/, `${piece} -> ${out}`)
+  }
+})
+
+test('a task list is shown as text, without form fields', () => {
+  const out = renderMarkdown('- [ ] open\n- [x] done')
+  assertSafe(out)
+  assert.doesNotMatch(out, /<input/i)
+  assert.match(out, /\[ \] open/)
+  assert.match(out, /\[x\] done/)
+})
+
+test('a code block names only a plain language', () => {
+  assert.match(renderMarkdown('```c++\nx\n```'), /<pre><code>x\n<\/code><\/pre>/)
+  for (const lang of ['"onmouseover=alert(1)', 'js"><img/src=x>', "a'b"]) {
+    const out = renderMarkdown('```' + lang + '\nx\n```')
+    assertSafe(out)
+  }
+})
+
+test('a link title is left out', () => {
+  const out = renderMarkdown('[x](https://example.com "a title")')
+  assert.doesNotMatch(out, /title=/)
+  assertSafe(out)
+})
+
+test('the output check accepts only the markup the renderer writes', () => {
+  for (const html of ['<p>a &lt;b&gt;</p>\n', '<ol start="3">\n<li>x</li>\n</ol>\n', '<td align="center">x</td>',
+    '<pre><code class="language-js">x</code></pre>', '<a href="https://e.com" target="_blank" rel="noopener noreferrer nofollow">e</a>']) {
+    assert.equal(onlyRendererMarkup(html), true, html)
+  }
+  for (const html of ['<p><img src=x onerror=alert(1)></p>', '<p>a</p><!-- c -->', '<a href="javascript:x" target="_blank" rel="noopener noreferrer nofollow">e</a>',
+    '<a href="https://e.com">e</a>', '<p class="x">a</p>', '<td align="justify">x</td>', '<code class="language-a b">x</code>', '<input type="checkbox">', '<p>a<</p>']) {
+    assert.equal(onlyRendererMarkup(html), false, html)
+  }
+})
+
