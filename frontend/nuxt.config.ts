@@ -27,7 +27,9 @@ export default defineNuxtConfig({
 
   runtimeConfig: {
     public: {
-      apiBase: process.env.NUXT_PUBLIC_API_BASE || 'http://localhost:8000'
+      // The built app is served by the API server and calls it on its own origin.
+      // The dev server runs beside it and calls it on port 8000.
+      apiBase: process.env.NUXT_PUBLIC_API_BASE ?? (process.env.NODE_ENV === 'development' ? 'http://localhost:8000' : '')
     }
   }
 })

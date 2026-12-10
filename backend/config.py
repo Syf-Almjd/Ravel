@@ -6,6 +6,7 @@ Change any value here and it affects the whole pipeline.
 """
 
 import os
+from urllib.parse import urlsplit
 
 # ─── SLM Backend ─────────────────────────────────────────────
 # These control which AI model Ravel talks to for generating responses.
@@ -70,6 +71,25 @@ TELEMETRY_ENABLED = True  # Set to False to disable all tracking
 HOST = "0.0.0.0"          # 0.0.0.0 means "listen on all network interfaces"
 PORT = 8000                # The port the API runs on
 FRONTEND_DIR = "../frontend"  # Path to the Nuxt frontend (for serving static files)
+
+
+def origins(value: str) -> list[str]:
+    """The web origins in a comma-separated list. Each is scheme://host[:port]; a wildcard is refused."""
+    result = []
+    for item in value.split(","):
+        item = item.strip().rstrip("/")
+        if not item:
+            continue
+        parts = urlsplit(item)
+        if parts.scheme not in ("http", "https") or not parts.netloc or parts.path or parts.query or "*" in item:
+            raise ValueError(f"RAVEL_CORS_ORIGINS must list origins such as https://app.example.com, not {item!r}")
+        result.append(item)
+    return result
+
+
+# The web origins, other than the server's own, whose pages may call the API from a browser.
+# The built frontend is served by this server and needs none; the default is the frontend's dev server.
+CORS_ORIGINS = origins(os.environ.get("RAVEL_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"))
 
 # ─── Auth & Database ──────────────────────────────────────────
 DATABASE_URL = "sqlite:///data/ravel.db"  # SQLite database file location
