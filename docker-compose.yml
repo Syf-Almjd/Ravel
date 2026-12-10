@@ -15,6 +15,7 @@ services:
       - RAVEL_JWT_SECRET
       - RAVEL_CORS_ORIGINS
       - RAVEL_MAX_BODY_BYTES
+      - RAVEL_API_DOCS
       # The reverse proxy whose X-Forwarded-For gives the client's address, as the app sees the proxy's address
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
