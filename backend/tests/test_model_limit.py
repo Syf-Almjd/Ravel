@@ -1,0 +1,99 @@
+"""
+Each account can send a limited number of prompts to the model a minute; an admin is not limited.
+"""
+
+import sys
+
+import httpx
+import pytest
+
+import config
+import database
+import middleware
+
+LIMIT = 20
+
+
+@pytest.fixture(autouse=True)
+def sent(monkeypatch):
+    """Every request that reaches the model server, answered by a stand-in."""
+    requests = []
+
+    def reply(request):
+        requests.append(request)
+        return httpx.Response(200, json={"response": "A reply."})
+
+    app_module = sys.modules["app"]
+    monkeypatch.setattr(app_module.slm, "client", httpx.AsyncClient(transport=httpx.MockTransport(reply)))
+    monkeypatch.setattr(app_module, "telemetry_data", [])
+    monkeypatch.setattr(app_module, "request_history", [])
+    monkeypatch.setattr(config, "MEMORY_EXTRACTION_ENABLED", False)
+    return requests
+
+
+def query(client, headers):
+    return client.post("/api/query", json={"query": "What is binary search?"}, headers=headers).status_code
+
+
+def chat(client, headers):
+    body = {"prompt": "What is binary search?", "conversation_id": "conv_limit"}
+    return client.post("/api/chat", json=body, headers=headers).status_code
+
+
+def test_the_limit_is_twenty_a_minute():
+    assert (middleware.MODEL_REQUEST_LIMIT, middleware.RATE_LIMIT_WINDOW) == (LIMIT, 60)
+
+
+def test_a_user_can_send_the_limit_and_no_more(client, regular_user, sent):
+    _, headers = regular_user
+    assert [query(client, headers) for _ in range(LIMIT)] == [200] * LIMIT
+    reached = len(sent)
+    assert query(client, headers) == 429
+    assert chat(client, headers) == 429
+    assert len(sent) == reached
+
+
+def test_queries_and_chats_count_toward_one_limit(client, regular_user):
+    _, headers = regular_user
+    assert [query(client, headers) for _ in range(LIMIT // 2)] == [200] * (LIMIT // 2)
+    assert [chat(client, headers) for _ in range(LIMIT - LIMIT // 2)] == [200] * (LIMIT - LIMIT // 2)
+    assert chat(client, headers) == 429
+    assert query(client, headers) == 429
+
+
+def test_each_account_has_its_own_limit(client, regular_user, db_session):
+    _, headers = regular_user
+    for _ in range(LIMIT):
+        query(client, headers)
+    assert query(client, headers) == 429
+
+    other = database.User(id="other-id", email="other@example.com", password_hash="x", display_name="Other")
+    db_session.add(other)
+    token, jti, exp = middleware.create_jwt(other.id, "user")
+    db_session.add(database.Session(token_jti=jti, user_id=other.id, expires_at=exp))
+    db_session.commit()
+    assert query(client, {"Authorization": f"Bearer {token}"}) == 200
+
+
+def test_an_admin_is_not_limited(client, admin_user):
+    _, headers = admin_user
+    assert [query(client, headers) for _ in range(LIMIT + 5)] == [200] * (LIMIT + 5)
+
+
+def test_the_limit_lifts_when_the_minute_has_passed(client, regular_user, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(middleware.time, "time", lambda: now[0])
+    _, headers = regular_user
+    for _ in range(LIMIT):
+        query(client, headers)
+    assert query(client, headers) == 429
+    now[0] += 60.1
+    assert query(client, headers) == 200
+
+
+def test_the_answer_over_the_limit_says_to_wait(client, regular_user):
+    _, headers = regular_user
+    for _ in range(LIMIT):
+        query(client, headers)
+    resp = client.post("/api/query", json={"query": "What is binary search?"}, headers=headers)
+    assert resp.json()["detail"] == "Too many requests. Try again in 60 seconds."

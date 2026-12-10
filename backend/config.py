@@ -5,10 +5,14 @@ Think of this as the "control panel" for the entire system.
 Change any value here and it affects the whole pipeline.
 """
 
+import os
+from urllib.parse import urlsplit
+
 # ─── SLM Backend ─────────────────────────────────────────────
 # These control which AI model Ravel talks to for generating responses.
 # Ollama is a local model runner — you can swap to any model it supports.
-OLLAMA_BASE_URL = "http://localhost:11434"  # Where the Ollama server lives
+# Where the Ollama server lives. Set by the deployment (the OLLAMA_BASE_URL environment variable), never by a request.
+OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 MODEL_NAME = "gemma3:1b"  # Which model to use (Gemma 3 1B is small & fast)
 MODEL_TEMPERATURE = 0.3   # How creative the model is (0=boring, 1=creative)
 MODEL_MAX_TOKENS = 2048   # Max length of the model's response
@@ -64,9 +68,29 @@ TELEMETRY_ENABLED = True  # Set to False to disable all tracking
 
 # ─── Server ──────────────────────────────────────────────────
 # Where the FastAPI server listens and where to find the frontend files.
-HOST = "0.0.0.0"          # 0.0.0.0 means "listen on all network interfaces"
-PORT = 8000                # The port the API runs on
+# `python app.py` listens on this machine only. Set HOST=0.0.0.0 to listen on every network interface.
+HOST = os.environ.get("HOST", "127.0.0.1")
+PORT = int(os.environ.get("PORT", "8000"))  # The port the API runs on
 FRONTEND_DIR = "../frontend"  # Path to the Nuxt frontend (for serving static files)
+
+
+def origins(value: str) -> list[str]:
+    """The web origins in a comma-separated list. Each is scheme://host[:port]; a wildcard is refused."""
+    result = []
+    for item in value.split(","):
+        item = item.strip().rstrip("/")
+        if not item:
+            continue
+        parts = urlsplit(item)
+        if parts.scheme not in ("http", "https") or not parts.netloc or parts.path or parts.query or "*" in item:
+            raise ValueError(f"RAVEL_CORS_ORIGINS must list origins such as https://app.example.com, not {item!r}")
+        result.append(item)
+    return result
+
+
+# The web origins, other than the server's own, whose pages may call the API from a browser.
+# The built frontend is served by this server and needs none; the default is the frontend's dev server.
+CORS_ORIGINS = origins(os.environ.get("RAVEL_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"))
 
 # ─── Auth & Database ──────────────────────────────────────────
 DATABASE_URL = "sqlite:///data/ravel.db"  # SQLite database file location

@@ -236,12 +236,8 @@
           <h3 class="card-title">Global Administrative Overrides</h3>
         </div>
         <form @submit.prevent="saveAdminSettings" class="margin-top-sm">
+          <p class="text-muted text-small margin-bottom-sm">The Ollama server is set where Ravel is deployed (the OLLAMA_BASE_URL environment variable), not here.</p>
           <div class="grid-two-cols">
-            <div class="form-group">
-              <label class="form-label" for="defaultOllama">Default Ollama Endpoint</label>
-              <input v-model="adminSettingsForm.ollama_endpoint" type="text" id="defaultOllama" class="form-control" />
-            </div>
-
             <div class="form-group">
               <label class="form-label" for="defaultModel">Default Model Selection</label>
               <input v-model="adminSettingsForm.model_name" type="text" id="defaultModel" class="form-control" />
@@ -324,7 +320,6 @@ const globalRequests = ref([])
 
 // Settings states
 const adminSettingsForm = reactive({
-  ollama_endpoint: '',
   model_name: '',
   max_memories_per_user: 500,
   guard_confidence_threshold: 0.5
