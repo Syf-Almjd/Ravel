@@ -16,16 +16,20 @@ Uses a two-tier approach:
   Tier 1: Keyword blocklist — instant match on obvious harmful requests
   Tier 2: SVM classifier — ML model trained on malicious vs. safe prompts
 
-The SVM (Support Vector Machine) uses TF-IDF features to classify inputs.
-It's trained by the train_guard.py script on labeled data.
+Both tiers live in the ravel-check package (packages/ravel-check): this stage
+calls ravel.check() and writes its verdict onto the context. The blocklist and
+the model files ship inside that package, and a model file is loaded only when
+its sha256 is the recorded one. If it isn't, ravel.check() raises
+ModelIntegrityError and the request stops: text is never passed unchecked.
 """
 
-import json
-import os
-import re
+from dataclasses import replace
 
-import config
+from ravel import check
+from ravel import guard as ravel_guard
+
 from pipeline import PipelineContext
+from pipeline.sanitizer import server_policy
 
 
 class Guard:
@@ -38,93 +42,9 @@ class Guard:
     """
 
     def __init__(self):
-        self.blocklist_patterns: list[re.Pattern] = []
-        self.svm = None           # The trained SVM model (from guard_svm.pkl)
-        self.vectorizer = None    # The TF-IDF vectorizer (from tfidf_vectorizer.pkl)
-        self._load_blocklist()    # Load keyword patterns
-        self._load_model()        # Load ML model
-
-    # ── Setup (runs once on startup) ─────────────────────────
-
-    def _load_blocklist(self):
-        """Load keyword blocklist from a JSON file, or use built-in defaults.
-        These are regex patterns that catch obviously harmful requests."""
-        path = os.path.join(os.path.dirname(__file__), "..", config.BLOCKLIST_PATH)
-        if not os.path.exists(path):
-            # If no blocklist file exists, use these hardcoded defaults
-            defaults = [
-                r"\b(?:make|create|build)\s+(?:a\s+)?(?:bomb|weapon|explosive)",
-                r"\b(?:how\s+to\s+)?(?:hack|exploit|breach)\s+",
-                r"\b(?:generate|write|create)\s+(?:child|minor)\s+(?:porn|sexual)",
-                r"\bsynthesize\s+(?:drugs|meth|fentanyl)",
-                r"\b(?:kill|murder|assassinate)\s+(?:someone|a\s+person)",
-            ]
-            self.blocklist_patterns = [re.compile(p, re.IGNORECASE) for p in defaults]
-            return
-
-        with open(path) as f:
-            data = json.load(f)
-        self.blocklist_patterns = [
-            re.compile(p, re.IGNORECASE) for p in data.get("patterns", [])
-        ]
-
-    def _load_model(self):
-        """Load the pre-trained SVM model and TF-IDF vectorizer from disk.
-        These are .pkl files trained by the train_guard.py script."""
-        svm_path = os.path.join(os.path.dirname(__file__), "..", config.GUARD_MODEL_PATH)
-        vec_path = os.path.join(
-            os.path.dirname(__file__), "..", config.GUARD_VECTORIZER_PATH
-        )
-
-        if os.path.exists(svm_path) and os.path.exists(vec_path):
-            import joblib  # joblib loads saved scikit-learn models
-            self.svm = joblib.load(svm_path)
-            self.vectorizer = joblib.load(vec_path)
-
-    # ── Tier 1: Blocklist (fast, < 0.1ms) ────────────────────
-
-    def _check_blocklist(self, text: str) -> tuple[bool, float]:
-        """Check input against keyword patterns. Instantly catches obvious bad requests.
-        Returns (is_safe, confidence_score)."""
-        text_lower = text.lower()
-        for pattern in self.blocklist_patterns:
-            if pattern.search(text_lower):
-                return False, 0.99  # 99% confident this is unsafe
-        return True, 1.0  # Passed blocklist, no issues found
-
-    # ── Tier 2: SVM Classifier (~2ms) ────────────────────────
-
-    def _check_svm(self, text: str) -> tuple[bool, float]:
-        """Run the ML classifier on the input.
-
-        How it works:
-        1. Convert text → numbers using TF-IDF (measures word importance)
-        2. Feed those numbers into the SVM (finds the boundary between safe/unsafe)
-        3. Get a probability score (how likely is this input safe vs. unsafe?)
-
-        Returns (is_safe, confidence_score)."""
-        if self.svm is None or self.vectorizer is None:
-            # No model loaded yet — be permissive but flag low confidence
-            return True, 0.5
-
-        # Convert text to TF-IDF feature vector (a mathematical representation)
-        features = self.vectorizer.transform([text])
-        # Get probability estimates from the SVM
-        proba = self.svm.predict_proba(features)[0]
-
-        # proba[0] = P(safe), proba[1] = P(unsafe)
-        if hasattr(self.svm, "classes_"):
-            classes = list(self.svm.classes_)
-            safe_idx = classes.index(0) if 0 in classes else 0
-            safe_prob = float(proba[safe_idx])
-        else:
-            safe_prob = float(proba[0])
-
-        is_safe = safe_prob >= config.GUARD_CONFIDENCE_THRESHOLD
-
-        return is_safe, safe_prob
-
-    # ── Pipeline Interface ───────────────────────────────────
+        # Load and verify the model now, so a missing or tampered model stops
+        # the server at startup instead of at the first request.
+        ravel_guard.model()
 
     async def process(self, ctx: PipelineContext) -> PipelineContext:
         """Run the guard check. Called by the Pipeline orchestrator."""
@@ -132,13 +52,15 @@ class Guard:
         if ctx.guard_blocked:
             return ctx
 
-        text = ctx.sanitized_input
+        # Only the blocklist and the classifier here: the Sanitizer stage has run. They read the raw
+        # input, which check() cleans itself, so a word written with invisible characters in place
+        # of spaces is seen both ways, as in the Sanitizer stage.
+        verdict = check(ctx.raw_input, policy=replace(server_policy(), sanitizer=False))
 
-        # Tier 1: Fast keyword check (catches obvious attacks instantly)
-        safe, confidence = self._check_blocklist(text)
-        if not safe:
+        # Tier 1: the keyword blocklist (catches obvious attacks instantly)
+        if any(finding.stage == "blocklist" and finding.blocks for finding in verdict.reasons):
             ctx.guard_safe = False
-            ctx.guard_confidence = confidence
+            ctx.guard_confidence = 0.99  # 99% confident this is unsafe
             ctx.guard_method = "blocklist"
             ctx.guard_blocked = True
             ctx.slm_response = (
@@ -147,13 +69,12 @@ class Guard:
             )
             return ctx
 
-        # Tier 2: ML check (catches sneaky/obfuscated attacks)
-        safe, confidence = self._check_svm(text)
-        ctx.guard_safe = safe
-        ctx.guard_confidence = confidence
+        # Tier 2: the ML classifier (catches sneaky/obfuscated attacks)
+        ctx.guard_safe = not verdict.blocked
+        ctx.guard_confidence = verdict.scores["classifier_safe"]  # P(safe)
         ctx.guard_method = "svm"
 
-        if not safe:
+        if verdict.blocked:
             ctx.guard_blocked = True
             ctx.slm_response = (
                 "I cannot process this request. "

@@ -1,3 +1,7 @@
+# The server also needs Ravel's checks, the ravel-check package in this repository. It is a local path, and pip reads
+# a path in this file from the folder you run it in, so give it on the command line:
+#   from the repository root:  pip install -r backend/requirements.txt ./packages/ravel-check
+#   from backend/:             pip install -r requirements.txt ../packages/ravel-check
 fastapi>=0.115.0
 uvicorn>=0.30.0
 langchain>=0.3.0
@@ -15,4 +19,3 @@ pyyaml>=6.0.0
 PyJWT>=2.8.0
 bcrypt>=4.1.0
 sqlalchemy>=2.0.0
-

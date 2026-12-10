@@ -89,12 +89,11 @@ cd ravel_llm_security
 python3.11 -m venv .venv
 source .venv/bin/activate
 
-# Install dependencies
-pip install -r backend/requirements.txt
+# Install dependencies and Ravel's checks (the ravel-check package, which carries the guard model)
+pip install -r backend/requirements.txt ./packages/ravel-check
 pip install pytest pytest-asyncio httpx ruff
 
-# Train Guard Classifier & Seed Vector DB
-python backend/scripts/train_guard.py
+# Seed Vector DB (the guard model ships inside ravel-check; there is nothing to train)
 python backend/scripts/seed_chromadb.py
 python backend/scripts/generate_templates.py
 
