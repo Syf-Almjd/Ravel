@@ -329,7 +329,7 @@ const handleFormSubmit = async () => {
     messages.value.push({
       id: 'msg_error_' + Math.random().toString(36).substring(2, 9),
       sender: 'assistant',
-      text: `Gateway Interception Error: ${err.message || 'Check connection to backend server.'}`,
+      text: `Gateway Interception Error: ${err.data?.detail || err.message || 'Check connection to backend server.'}`,
       metrics: { blocked: true, total_latency_ms: 0, ttft_ms: 0, ris_score: 0, guard_slm_ms: 0 },
       timestamp: new Date().toISOString()
     })
