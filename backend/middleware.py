@@ -92,16 +92,19 @@ def decode_jwt(token: str) -> dict:
 
 
 # ─── Rate Limiter ────────────────────────────────────────────
-# Limits how many login attempts are made per client address and per account.
+# Limits how many login attempts are made per client address and per account,
+# and how many prompts each account sends to the model.
 # The counts live in this process: run one server process, or put a shared limiter in front of several.
 
 _rate_limit_store: dict[str, list[float]] = {}  # key (an address or an account) → times of its attempts
-RATE_LIMIT_MAX = 5       # Max 5 attempts per window
+RATE_LIMIT_MAX = 5       # Max 5 login attempts per window
 RATE_LIMIT_WINDOW = 60   # Within 60 seconds
 RATE_LIMIT_KEYS = 10_000  # Above this many keys, the ones whose window has passed are dropped
+MODEL_REQUEST_LIMIT = 20  # Prompts an account may send to the model per window; an admin is not limited
+LOGIN_LIMITED = "Too many authentication attempts. Try again in 60 seconds."
 
-def check_rate_limit(key: str):
-    """Count an attempt for this key. Raises 429 once the key has used its attempts for the window."""
+def check_rate_limit(key: str, limit: int = RATE_LIMIT_MAX, detail: str = LOGIN_LIMITED):
+    """Count an attempt for this key. Raises 429 once the key has made `limit` attempts in the window."""
     now = time.time()
     if len(_rate_limit_store) >= RATE_LIMIT_KEYS:
         for old in [k for k, times in _rate_limit_store.items() if now - times[-1] >= RATE_LIMIT_WINDOW]:
@@ -109,11 +112,8 @@ def check_rate_limit(key: str):
 
     # Keep only the attempts inside the window
     recent = [t for t in _rate_limit_store.get(key, ()) if now - t < RATE_LIMIT_WINDOW]
-    if len(recent) >= RATE_LIMIT_MAX:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many authentication attempts. Try again in 60 seconds."
-        )
+    if len(recent) >= limit:
+        raise HTTPException(status_code=429, detail=detail)
 
     # Record this attempt
     recent.append(now)
@@ -185,4 +185,12 @@ async def require_admin(
     Usage: `user: User = Depends(require_admin)`"""
     if user.role != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
+async def limit_model_requests(user: User = Depends(require_auth)) -> User:
+    """FastAPI dependency for a route that sends a prompt to the model.
+    Returns the authenticated User, or raises 429 once a user who is not an admin has sent the limit for the window."""
+    if user.role != "admin":
+        check_rate_limit(f"model:{user.id}", MODEL_REQUEST_LIMIT, "Too many requests. Try again in 60 seconds.")
     return user
