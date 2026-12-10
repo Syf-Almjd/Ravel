@@ -59,7 +59,7 @@ import policy_engine
 from admin import allowed_models, read_setting
 from admin import router as admin_router
 from auth import router as auth_router
-from middleware import limit_model_requests, require_admin, require_auth
+from middleware import get_current_user, limit_model_requests, require_admin, require_auth
 from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
 from pipeline.ease import EASERouter
@@ -919,21 +919,32 @@ async def list_models(user=Depends(require_auth), db=Depends(database.get_db)):
     return {"default": allowed[0], "allowed": allowed}
 
 
-@app.get("/api/health")
-async def health_check():
-    """Health check endpoint. Asks the configured model server, and no other address."""
-    ollama_ok = False
-    try:
-        resp = await slm.client.get(f"{slm.base_url}/api/tags", timeout=5.0)
-        ollama_ok = resp.status_code == 200
-    except Exception:
-        pass
+HEALTH_CACHE_SECONDS = 10
+_health = {"checked": float("-inf"), "ok": False}  # When the model server was last asked, and its answer
 
-    return {
-        "status": "healthy",
-        "ollama_connected": ollama_ok,
-        "model": config.MODEL_NAME,
-    }
+
+async def model_server_reachable() -> bool:
+    """Whether the configured model server answers. It is asked at most once every 10 seconds;
+    in between, and while it is being asked, the last answer is used."""
+    now = time.monotonic()
+    if now - _health["checked"] >= HEALTH_CACHE_SECONDS:
+        _health["checked"] = now
+        try:
+            resp = await slm.client.get(f"{slm.base_url}/api/tags", timeout=5.0)
+            _health["ok"] = resp.status_code == 200
+        except Exception:
+            _health["ok"] = False
+    return _health["ok"]
+
+
+@app.get("/api/health")
+async def health_check(user=Depends(get_current_user), db=Depends(database.get_db)):
+    """Health check endpoint, open to everyone. Asks the configured model server, and no other address.
+    The default model is named only to a logged-in caller."""
+    answer = {"status": "healthy", "ollama_connected": await model_server_reachable()}
+    if user:
+        answer["model"] = read_setting(db, "default_model")
+    return answer
 
 
 @app.get("/api/telemetry")

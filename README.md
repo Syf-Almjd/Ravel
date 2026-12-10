@@ -188,7 +188,7 @@ Registering an email that already has an account is answered 409. Registering lo
 | `POST` | `/api/query` | Single-turn prompt submission through the security pipeline |
 | `POST` | `/api/query/raw` | **admin** Bypass security pipeline for red-team benchmarking |
 | `GET` | `/api/models` | The models a request may name, the default first |
-| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open) |
+| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open). Ollama is asked at most once every 10 seconds; the default model is named only to a logged-in caller |
 | `GET` | `/api/telemetry` | Latency metrics of the caller's own requests; of every request for an admin |
 | `GET` | `/api/requests/history` | The caller's own processed queries; every query for an admin |
 | `POST` | `/api/reset-metrics` | **admin** Reset telemetry counters and transaction logs |

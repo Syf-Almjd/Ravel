@@ -9,7 +9,7 @@ def test_health_check_endpoint(client):
     data = resp.json()
     assert data["status"] == "healthy"
     assert "ollama_connected" in data
-    assert "model" in data
+    assert "model" not in data  # named only to a logged-in caller
 
 
 def test_query_safe(client, regular_user):
