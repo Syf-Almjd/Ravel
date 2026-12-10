@@ -39,6 +39,7 @@ import json
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -1031,14 +1032,29 @@ _nuxt_path = os.path.join(nuxt_output_path, "_nuxt")
 if os.path.exists(_nuxt_path):
     app.mount("/_nuxt", StaticFiles(directory=_nuxt_path), name="_nuxt")
 
+def frontend_file(relative_path: str) -> Path | None:
+    """The file of the built frontend that a URL path names, or None.
+
+    The path is resolved first, links included, and the result has to be a file inside the build directory.
+    """
+    root = Path(nuxt_output_path).resolve()
+    try:
+        target = (root / relative_path).resolve()
+    except (OSError, ValueError):
+        return None
+    if target.is_relative_to(root) and target.is_file():
+        return target
+    return None
+
+
 @app.get("/{fallback_path:path}")
 async def serve_nuxt_spa(fallback_path: str):
     """Serve Nuxt static files or fallback to index.html for SPA client routing."""
     if fallback_path.startswith(("api/", "api")):
         raise HTTPException(status_code=404, detail="API endpoint not found")
 
-    local_file = os.path.join(nuxt_output_path, fallback_path)
-    if os.path.exists(local_file) and os.path.isfile(local_file):
+    local_file = frontend_file(fallback_path)
+    if local_file:
         return FileResponse(local_file)
 
     index_path = os.path.join(nuxt_output_path, "index.html")
