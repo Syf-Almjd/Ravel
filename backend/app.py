@@ -36,6 +36,7 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 
 import json
+import logging
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -133,8 +134,13 @@ async def lifespan(app: FastAPI):
     # 3. Make the admin account the deployment names, if it isn't there yet
     db = database.SessionLocal()
     try:
-        if auth.ensure_admin(db, os.environ.get("RAVEL_ADMIN_EMAIL"), os.environ.get("RAVEL_ADMIN_PASSWORD")):
+        admin_email, admin_password = os.environ.get("RAVEL_ADMIN_EMAIL"), os.environ.get("RAVEL_ADMIN_PASSWORD")
+        if auth.ensure_admin(db, admin_email, admin_password):
             print("  Admin account created from RAVEL_ADMIN_EMAIL.")
+        elif not admin_email and not admin_password:
+            logging.getLogger("ravel").warning(
+                "RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD are not set, so no admin account is made at startup."
+            )
     finally:
         db.close()
 
