@@ -8,11 +8,26 @@ How it works:
 3. Converts all text to TF-IDF features (numerical representation)
 4. Trains a Support Vector Machine (SVM) to classify safe vs. unsafe
 5. Validates with 5-fold cross-validation
-6. Saves the trained model and vectorizer as .pkl files
+6. Writes the model and vectorizer into the ravel-check package
+   (packages/ravel-check/src/ravel/models/), the one tracked copy, and
+   rewrites the sha256 hashes in that folder's __init__.py, which the
+   package checks before it loads a model file
 
-Run: python scripts/train_guard.py
+This is a maintainer's step, not part of setup: the server and every other
+user of ravel-check load the model that is already in the package. After a
+run, reinstall ravel-check (unless it is installed with `pip install -e`),
+run both test suites, and commit the two .pkl files and __init__.py together.
+
+The two files are not byte-for-byte reproducible: scikit-learn stores a memory
+address in the vectorizer's pickle, so tfidf_vectorizer.pkl (and its hash)
+differs on every run even when the vocabulary and weights are the same. Train
+with the scikit-learn release ravel-check pins, because the package refuses a
+model written by any other release.
+
+Run: python backend/scripts/train_guard.py
 """
 
+import hashlib
 import json
 import os
 
@@ -28,7 +43,19 @@ from sklearn.svm import LinearSVC
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.dirname(SCRIPT_DIR)
 DATA_DIR = os.path.join(BACKEND_DIR, "data")
-MODELS_DIR = os.path.join(BACKEND_DIR, "models")
+MODELS_DIR = os.path.join(os.path.dirname(BACKEND_DIR), "packages", "ravel-check", "src", "ravel", "models")
+
+# The source of ravel/models/__init__.py: the hashes ravel-check checks before it loads a model file.
+HASHES_SOURCE = '''"""The packaged classifier. backend/scripts/train_guard.py writes the two model files and this file; don't edit it.
+
+A pickle can run code when it is loaded, so guard.py loads a model file only when its sha256 is the one written here.
+The hashes are in code, not in a data file beside the models, so swapping a model means changing the package's code."""
+
+SHA256 = {{
+    "guard_svm.pkl": "{svm}",
+    "tfidf_vectorizer.pkl": "{vectorizer}",
+}}
+'''
 
 
 def load_dataset():
@@ -221,8 +248,13 @@ def load_dataset():
     return texts, labels
 
 
-def train():
-    """Train the GUARD-SLM classifier."""
+def sha256_of(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def train(models_dir=MODELS_DIR):
+    """Train the GUARD-SLM classifier and write it, with its hashes, into models_dir."""
     print("=" * 50)
     print("  GUARD-SLM Training")
     print("=" * 50)
@@ -271,16 +303,20 @@ def train():
 
     # Save models
     print("[4/4] Saving models...")
-    os.makedirs(MODELS_DIR, exist_ok=True)
+    os.makedirs(models_dir, exist_ok=True)
 
-    svm_path = os.path.join(MODELS_DIR, "guard_svm.pkl")
-    vec_path = os.path.join(MODELS_DIR, "tfidf_vectorizer.pkl")
+    svm_path = os.path.join(models_dir, "guard_svm.pkl")
+    vec_path = os.path.join(models_dir, "tfidf_vectorizer.pkl")
+    hashes_path = os.path.join(models_dir, "__init__.py")
 
     joblib.dump(svm, svm_path)
     joblib.dump(vectorizer, vec_path)
+    with open(hashes_path, "w", encoding="utf-8") as f:
+        f.write(HASHES_SOURCE.format(svm=sha256_of(svm_path), vectorizer=sha256_of(vec_path)))
 
     print(f"  SVM model saved to: {svm_path}")
     print(f"  Vectorizer saved to: {vec_path}")
+    print(f"  Hashes written to: {hashes_path}")
     print("\n  Model file sizes:")
     print(f"    SVM: {os.path.getsize(svm_path) / 1024:.1f} KB")
     print(f"    Vectorizer: {os.path.getsize(vec_path) / 1024:.1f} KB")

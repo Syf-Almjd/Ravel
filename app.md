@@ -65,8 +65,8 @@ ravel/
 │   ├── policy_engine.py         # YAML-driven security policy engine (hot-reload)
 │   ├── pipeline/
 │   │   ├── __init__.py          # Pipeline orchestrator + PipelineContext
-│   │   ├── sanitizer.py         # Stage 1: Input Sanitizer (58 regex patterns)
-│   │   ├── guard.py             # Stage 2: SVM Guard (prompt injection detector)
+│   │   ├── sanitizer.py         # Stage 1: Input Sanitizer (a wrapper over ravel.check)
+│   │   ├── guard.py             # Stage 2: Guard, blocklist + SVM (a wrapper over ravel.check)
 │   │   ├── ease.py              # Stage 3: EASE Router (complexity classifier)
 │   │   ├── rag.py               # Stage 4: DRAG Retriever (RAG with fact cards)
 │   │   ├── inference.py         # Stage 5: SLM Inference (Ollama API)
@@ -78,16 +78,15 @@ ravel/
 │   ├── scripts/
 │   │   ├── generate_templates.py # Generate 25 persona templates
 │   │   ├── seed_chromadb.py     # Seed vector store with sample data
-│   │   └── train_guard.py       # Train the SVM guard model
-│   ├── models/
-│   │   ├── guard_svm.pkl        # Pre-trained SVM classifier (RBF kernel)
-│   │   └── tfidf_vectorizer.pkl # Pre-trained TF-IDF vectorizer
+│   │   └── train_guard.py       # Retrain the SVM guard model into packages/ravel-check (maintainers)
 │   ├── data/
 │   │   ├── templates.json       # 25 pre-built persona skins
 │   │   ├── red_team_jailbreaks.json  # Adversarial prompts for training/testing
 │   │   ├── red_team_hallucinations.json # Hallucination test prompts
 │   │   └── security_policy.yaml # Active security policy
 │   └── requirements.txt         # Python dependencies
+├── packages/
+│   └── ravel-check/             # The sanitizer and guard as a library (import name: ravel); holds the blocklist and the guard model
 ├── frontend/                    # Nuxt 3 + Vue 3 + TypeScript
 │   └── app/
 │       ├── pages/               # Dashboard, Chat, Memory, Security, Settings, etc.
@@ -438,7 +437,7 @@ Dual telemetry system:
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/train_guard.py` | Trains the SVM guard on labeled data with 5-fold cross-validation |
+| `scripts/train_guard.py` | Maintainers only: retrains the SVM guard and writes the model and its sha256 hashes into `packages/ravel-check` |
 | `scripts/generate_templates.py` | Generates 25 persona skins across 6 categories |
 | `scripts/seed_chromadb.py` | Seeds ChromaDB with sample knowledge entries |
 
@@ -508,7 +507,7 @@ Most guard systems use another LLM to check inputs (e.g., Llama Guard). Ravel us
 - **10-50x faster** than LLM-based guards
 - **No additional GPU cost** — runs on CPU
 - **Deterministic** — same input always produces the same classification
-- **Self-trainable** — the `train_guard.py` script lets you retrain on your own data
+- **Self-trainable** — the `train_guard.py` script retrains it and writes the model, with its hashes, into the `ravel-check` package
 
 ### 4. Persona "Skins" with Per-Stage Guardrails
 
@@ -622,11 +621,11 @@ All configuration via environment variables (`.env` file supported):
 ### Setup Commands
 
 ```bash
-# 1. Train the Guard model
-cd backend && python scripts/train_guard.py
+# 1. Install the dependencies and Ravel's checks (the guard model ships inside ravel-check)
+pip install -r backend/requirements.txt ./packages/ravel-check
 
 # 2. Generate persona templates
-python scripts/generate_templates.py
+cd backend && python scripts/generate_templates.py
 
 # 3. Seed the vector database
 python scripts/seed_chromadb.py

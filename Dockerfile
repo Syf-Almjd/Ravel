@@ -18,18 +18,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python requirements
+# Install Python requirements and Ravel's checks (the ravel-check package, which carries the guard model and its hashes)
 COPY backend/requirements.txt ./backend/
-RUN pip install --no-cache-dir -r backend/requirements.txt
+COPY packages/ravel-check ./packages/ravel-check
+RUN pip install --no-cache-dir -r backend/requirements.txt ./packages/ravel-check
 
 # Copy backend application source
 COPY backend/ ./backend/
 
 # Copy compiled frontend from Stage 1
 COPY --from=frontend-builder /app/frontend/.output/public ./frontend/.output/public
-
-# Pre-train the GUARD ML model
-RUN cd backend && python scripts/train_guard.py
 
 # Create non-root user and persistent directories
 RUN useradd -m -u 1000 ravel && \
