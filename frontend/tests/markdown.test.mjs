@@ -192,6 +192,19 @@ test('a task list is shown as text, without form fields', () => {
   assert.match(out, /\[x\] done/)
 })
 
+test('around what is escaped or left out, the rest of the markdown is kept', () => {
+  const cases = [
+    ['**b** x <code> <img/src=x onerror=1>', '<p><strong>b</strong> x &lt;code&gt; &lt;img/src=x onerror=1&gt;</p>\n'],
+    ['**b** `<b>`', '<p><strong>b</strong> <code>&lt;b&gt;</code></p>\n'],
+    ['[x](javascript:alert(1)) **b**', '<p>x <strong>b</strong></p>\n'],
+    ['[x](javascript:alert(1)//https://example.com) **b**', '<p>x <strong>b</strong></p>\n'],
+    ['- [ ] open\n- [x] done', '<ul>\n<li>[ ] open</li>\n<li>[x] done</li>\n</ul>\n']
+  ]
+  for (const [message, html] of cases) {
+    assert.equal(renderMarkdown(message), html, message)
+  }
+})
+
 test('a code block names only a plain language', () => {
   assert.match(renderMarkdown('```c++\nx\n```'), /<pre><code>x\n<\/code><\/pre>/)
   for (const lang of ['"onmouseover=alert(1)', 'js"><img/src=x>', "a'b"]) {
