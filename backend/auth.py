@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session as DBSession
 
+from admin import read_setting
 from database import Session as SessionModel
 from database import User, get_db
 from middleware import (
@@ -166,6 +167,10 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
     """Create a new account, always with the role "user". The admin account comes from the deployment."""
     # Prevent spam — limit how many registrations per address
     check_rate_limit(client_address(request))
+
+    # An admin can close registration; then every request is answered the same way
+    if not read_setting(db, "registration_enabled"):
+        raise HTTPException(403, "Registration is closed on this server")
 
     # Make sure the email looks valid
     if not _validate_email(body.email):

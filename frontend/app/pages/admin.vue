@@ -236,21 +236,32 @@
           <h3 class="card-title">Global Administrative Overrides</h3>
         </div>
         <form @submit.prevent="saveAdminSettings" class="margin-top-sm">
-          <p class="text-muted text-small margin-bottom-sm">The Ollama server is set where Ravel is deployed (the OLLAMA_BASE_URL environment variable), not here.</p>
+          <p class="text-muted text-small margin-bottom-sm">The Ollama server is set where Ravel is deployed (the OLLAMA_BASE_URL environment variable), not here. The guard's threshold is set in the security policy (Settings, Pipeline Policies).</p>
           <div class="grid-two-cols">
             <div class="form-group">
-              <label class="form-label" for="defaultModel">Default Model Selection</label>
-              <input v-model="adminSettingsForm.model_name" type="text" id="defaultModel" class="form-control" />
+              <label class="form-label" for="defaultModel">Default Model (used when a request names none)</label>
+              <input v-model.trim="adminSettingsForm.default_model" type="text" id="defaultModel" class="form-control" required />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="maxConv">Max Conversations Per User Account</label>
+              <input v-model.number="adminSettingsForm.max_conversations_per_user" type="number" min="1" max="100000" step="1" id="maxConv" class="form-control" required />
             </div>
 
             <div class="form-group">
               <label class="form-label" for="maxMem">Max Memories Per User Account</label>
-              <input v-model.number="adminSettingsForm.max_memories_per_user" type="number" id="maxMem" class="form-control" />
+              <input v-model.number="adminSettingsForm.max_memories_per_user" type="number" min="1" max="100000" step="1" id="maxMem" class="form-control" required />
             </div>
 
             <div class="form-group">
-              <label class="form-label" for="guardThreshold">GUARD SLM Deflection Threshold</label>
-              <input v-model.number="adminSettingsForm.guard_confidence_threshold" type="number" min="0" max="1" step="0.05" id="guardThreshold" class="form-control" />
+              <label class="checkbox-label" for="registrationEnabled">
+                <input v-model="adminSettingsForm.registration_enabled" type="checkbox" id="registrationEnabled" class="form-checkbox" />
+                <span>New accounts can register</span>
+              </label>
+              <label class="checkbox-label margin-top-sm" for="extractionEnabled">
+                <input v-model="adminSettingsForm.memory_extraction_enabled" type="checkbox" id="extractionEnabled" class="form-checkbox" />
+                <span>Take memories from chats</span>
+              </label>
             </div>
           </div>
 
@@ -319,10 +330,13 @@ const globalThreats = ref([])
 const globalRequests = ref([])
 
 // Settings states
+// The server's settings, by the names the server uses (GET and PUT /api/admin/settings)
 const adminSettingsForm = reactive({
-  model_name: '',
+  default_model: '',
+  registration_enabled: true,
+  max_conversations_per_user: 100,
   max_memories_per_user: 500,
-  guard_confidence_threshold: 0.5
+  memory_extraction_enabled: true
 })
 
 const loadAdminData = async () => {
@@ -451,7 +465,7 @@ const saveAdminSettings = async () => {
     await showAlert('Global administrative defaults saved successfully!', 'Success')
   } catch (err) {
     console.error(err)
-    await showAlert('Failed to save settings: ' + err.message, 'Error')
+    await showAlert('Failed to save settings: ' + (err.data?.detail || err.message), 'Error')
   }
 }
 
@@ -467,6 +481,13 @@ const formatTime = (dateStr) => {
 </script>
 
 <style scoped>
+.checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
 .grid-two-cols {
   display: grid;
   grid-template-columns: 1fr 1fr;

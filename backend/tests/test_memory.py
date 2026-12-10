@@ -47,7 +47,7 @@ def test_save_extracted_memories_deduplication(db_session, regular_user):
         {"type": "fact", "content": "Works on Kubernetes"},  # Duplicate
         {"type": "preference", "content": "Uses dark mode"},
     ]
-    saved = save_extracted_memories(db_session, user_id=user.id, extracted=extracted)
+    saved = save_extracted_memories(db_session, user_id=user.id, extracted=extracted, room=500)
     assert saved == 2
 
 
@@ -62,5 +62,5 @@ def test_export_and_import_memories_markdown(db_session, regular_user):
     assert "Fast response time" in md
 
     # Now import into another context/verify count
-    imported = import_memories_markdown(db_session, user_id=user.id, md_content=md)
+    imported = import_memories_markdown(db_session, user_id=user.id, md_content=md, room=500)
     assert imported >= 2
