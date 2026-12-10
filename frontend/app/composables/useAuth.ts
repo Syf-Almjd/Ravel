@@ -66,7 +66,9 @@ export const useAuth = () => {
     }
   }
 
-  const logout = async () => {
+  // Ends this session on the server, then forgets the login in this browser.
+  // When the server could not end the session, the login is kept and the reason is returned, so it can be tried again.
+  const logout = async (): Promise<string | null> => {
     try {
       if (token.value) {
         await $fetch(`${config.public.apiBase}/api/auth/logout`, {
@@ -74,11 +76,15 @@ export const useAuth = () => {
           headers: authHeaders()
         })
       }
-    } catch (err) {
-      console.warn('Logout request failed on server:', err)
-    } finally {
-      clearAuth()
+    } catch (err: any) {
+      // 401: the session had already ended
+      if (err.status !== 401) {
+        console.warn('Logout request failed on server:', err)
+        return err.data?.detail || err.message || 'Logout failed'
+      }
     }
+    clearAuth()
+    return null
   }
 
   const fetchProfile = async () => {
