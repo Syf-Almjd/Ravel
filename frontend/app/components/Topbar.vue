@@ -7,11 +7,8 @@
       <!-- Model Picker -->
       <div class="model-picker">
         <svg class="svg-icon model-picker-icon" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="15" x2="23" y2="15"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="15" x2="4" y2="15"></line></svg>
-        <select :value="settings.selectedModel" @change="handleModelChange" class="select-dropdown">
-          <option value="gemma3:1b">gemma3:1b (1.2B SLM)</option>
-          <option value="llama3.2:1b">llama3.2:1b (1.2B SLM)</option>
-          <option value="qwen2.5:1.5b">qwen2.5:1.5b (1.5B SLM)</option>
-          <option value="gemma3:3b">gemma3:3b (Fast 3B)</option>
+        <select :value="chosenModel() || models.default" @change="handleModelChange" class="select-dropdown">
+          <option v-for="name in models.allowed" :key="name" :value="name">{{ name }}{{ name === models.default ? ' (default)' : '' }}</option>
         </select>
       </div>
 
@@ -27,10 +24,12 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 
-const { settings, updateSettings } = useStore()
+// The choices are the models the server allows (GET /api/models)
+const { models, fetchModels, chosenModel, updateSettings } = useStore()
+onMounted(fetchModels)
 const lastRtt = useState('last_rtt', () => null)
 const route = useRoute()
 

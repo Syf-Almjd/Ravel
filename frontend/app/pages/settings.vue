@@ -33,11 +33,13 @@
             <h3 class="card-title">Local LLM Gateway (Ollama)</h3>
           </div>
           <form @submit.prevent="saveSystemSettings" class="margin-top-sm">
-            <p class="section-desc margin-bottom-sm">The Ollama server is set where Ravel is deployed (the OLLAMA_BASE_URL environment variable). Here you choose the model to use on it.</p>
+            <p class="section-desc margin-bottom-sm">The Ollama server is set where Ravel is deployed (the OLLAMA_BASE_URL environment variable). Here you choose one of the models an admin allows on it.</p>
 
             <div class="form-group">
-              <label class="form-label" for="ollamaModel">Default Local Model</label>
-              <input v-model="systemForm.selectedModel" type="text" id="ollamaModel" class="form-control" required />
+              <label class="form-label" for="ollamaModel">Model</label>
+              <select v-model="systemForm.selectedModel" id="ollamaModel" class="form-control" required>
+                <option v-for="name in models.allowed" :key="name" :value="name">{{ name }}{{ name === models.default ? ' (default)' : '' }}</option>
+              </select>
             </div>
 
             <div class="form-actions">
@@ -192,7 +194,7 @@ import { ref, reactive, onMounted } from 'vue'
 
 const config = useRuntimeConfig()
 const { authHeaders, isAdmin } = useAuth()
-const { settings, updateSettings, apiKeys, fetchApiKeys, createApiKey, revokeApiKey, showAlert, showConfirm } = useStore()
+const { settings, updateSettings, models, fetchModels, chosenModel, apiKeys, fetchApiKeys, createApiKey, revokeApiKey, showAlert, showConfirm } = useStore()
 
 const activeTab = ref('system')
 
@@ -226,8 +228,9 @@ const policySaveMsg = ref('')
 const policySaveSuccess = ref(false)
 
 onMounted(async () => {
-  // Sync system settings
-  systemForm.selectedModel = settings.value.selectedModel
+  // Sync system settings: the chosen model, if the server still allows it, else its default
+  await fetchModels()
+  systemForm.selectedModel = chosenModel() || models.value.default
   
   // Load local API keys
   await fetchApiKeys()

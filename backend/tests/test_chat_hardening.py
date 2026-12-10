@@ -103,14 +103,14 @@ def test_a_memory_over_the_length_limit_is_refused(client, regular_user, db_sess
 def test_an_import_keeps_the_lines_that_pass_and_skips_the_others(db_session, regular_user):
     user, _ = regular_user
     md = f"### Facts\n- {ORDINARY}\n- {INJECTION}\n- {'w' * (memory.MAX_MEMORY_CHARS + 1)}\n### Instructions\n- {BLOCKLISTED}\n"
-    assert memory.import_memories_markdown(db_session, user.id, md) == 1
+    assert memory.import_memories_markdown(db_session, user.id, md, room=500) == 1
     assert [m.content for m in db_session.query(database.Memory).all()] == [ORDINARY]
 
 
 def test_an_extracted_memory_that_fails_the_check_is_not_stored(db_session, regular_user):
     user, _ = regular_user
     extracted = [{"type": "instruction", "content": INJECTION}, {"type": "fact", "content": ORDINARY}]
-    assert memory.save_extracted_memories(db_session, user.id, extracted) == 1
+    assert memory.save_extracted_memories(db_session, user.id, extracted, room=500) == 1
     assert [m.content for m in db_session.query(database.Memory).all()] == [ORDINARY]
 
 

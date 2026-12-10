@@ -2,7 +2,8 @@
 # a path in this file from the folder you run it in, so give it on the command line:
 #   from the repository root:  pip install -r backend/requirements.txt ./packages/ravel-check
 #   from backend/:             pip install -r requirements.txt ../packages/ravel-check
-fastapi>=0.115.0
+# 0.164.0 is the first release with max_body_size, the server's request body limit
+fastapi>=0.164.0
 uvicorn>=0.30.0
 langchain>=0.3.0
 langchain-community>=0.3.0

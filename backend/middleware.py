@@ -4,6 +4,7 @@ Handles JWT token creation/validation, rate limiting, and route protection.
 This is the "gatekeeper" — it checks who you are before letting you access routes.
 """
 
+import math
 import os
 import secrets  # For generating cryptographically secure random values
 import time
@@ -92,8 +93,7 @@ def decode_jwt(token: str) -> dict:
 
 
 # ─── Rate Limiter ────────────────────────────────────────────
-# Limits how many login attempts are made per client address and per account,
-# and how many prompts each account sends to the model.
+# Limits how many login attempts are made per client address, and how many prompts each account sends to the model.
 # The counts live in this process: run one server process, or put a shared limiter in front of several.
 
 _rate_limit_store: dict[str, list[float]] = {}  # key (an address or an account) → times of its attempts
@@ -118,6 +118,53 @@ def check_rate_limit(key: str, limit: int = RATE_LIMIT_MAX, detail: str = LOGIN_
     # Record this attempt
     recent.append(now)
     _rate_limit_store[key] = recent
+
+
+# ─── Failed logins on an account ─────────────────────────────
+# An account's failed logins are remembered for 15 minutes, and so is each address they came from.
+# After 5 of them, the next attempt on the account has to wait 1 second after the last failure, and the wait
+# doubles with each new failure, up to 5 minutes. An address with no failed login on the account in those
+# 15 minutes does not wait, so failures from elsewhere don't keep the owner out, unless the account has had
+# 20 or more failed logins in that time.
+
+LOGIN_FAILURE_WINDOW = 900   # Seconds a failed login is remembered
+LOGIN_FREE_FAILURES = 5      # Failed logins on an account before an attempt has to wait
+LOGIN_MAX_WAIT = 300         # The longest wait, in seconds
+LOGIN_ATTACK_FAILURES = 20   # From this many failed logins on an account, every address waits
+_failed_logins: dict[str, list[float]] = {}  # "account:<email>" and "account:<email>|<address>" → failure times
+
+
+def _recent_failures(key: str, now: float) -> list[float]:
+    return [t for t in _failed_logins.get(key, ()) if now - t < LOGIN_FAILURE_WINDOW]
+
+
+def check_login_wait(account: str, address: str):
+    """Raises 429, with Retry-After, when an attempt on this account from this address comes before its wait is over."""
+    now = time.time()
+    failures = _recent_failures(f"account:{account}", now)
+    if len(failures) < LOGIN_FREE_FAILURES:
+        return
+    if len(failures) < LOGIN_ATTACK_FAILURES and not _recent_failures(f"account:{account}|{address}", now):
+        return
+    wait = min(2 ** (len(failures) - LOGIN_FREE_FAILURES), LOGIN_MAX_WAIT)
+    remaining = failures[-1] + wait - now
+    if remaining > 0:
+        seconds = math.ceil(remaining)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many failed logins on this account. Try again in {seconds} second{'s' * (seconds != 1)}.",
+            headers={"Retry-After": str(seconds)},
+        )
+
+
+def record_failed_login(account: str, address: str):
+    """Remember a failed login on this account from this address."""
+    now = time.time()
+    if len(_failed_logins) >= RATE_LIMIT_KEYS:
+        for old in [k for k, times in _failed_logins.items() if now - times[-1] >= LOGIN_FAILURE_WINDOW]:
+            del _failed_logins[old]
+    for key in (f"account:{account}", f"account:{account}|{address}"):
+        _failed_logins[key] = [*_recent_failures(key, now), now]
 
 
 # ─── FastAPI Dependencies ────────────────────────────────────
@@ -161,6 +208,7 @@ async def get_current_user(
     if not user or not user.is_active:
         return None
 
+    request.state.session_jti = session.token_jti  # The session this request is made in
     return user
 
 

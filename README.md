@@ -77,6 +77,28 @@ docker compose exec ollama ollama pull gemma3:1b
 #### After upgrading an existing deployment
 1. Rotate the token signing key: set a new `RAVEL_JWT_SECRET` of 32 characters or more, or delete the old key file so that a new one is written (`docker compose exec ravel rm /app/backend/data/.secret_key`, then `docker compose restart ravel`; without Docker, delete `backend/data/.secret_key` and restart the server). Everyone logs in again.
 2. Review the admin accounts on the Admin page, and set any account that should not be an admin back to a user.
+3. Install the backend's dependencies again (`pip install -r backend/requirements.txt`; the Docker image does this when it is built): the server needs FastAPI 0.164.0 or later.
+4. Open the Admin page and check each setting, then save. The server now enforces them, and a stored value it can't read shows as off or 0 until it is saved again.
+
+#### What users and operators will notice
+For users:
+- After 5 failed logins on an account in 15 minutes, the next attempt from an address that has failed on it waits, from 1 second up to 5 minutes (see [Login limits](#-configuration)).
+- Changing your password logs out your other sessions; the one you changed it in stays. A wrong current password counts as a failed login.
+- When the server can't end a session at logout, the app says so and asks whether to log out of this browser anyway.
+- A link to a chat that carries a prompt puts it in the input box; you send it yourself.
+- The model menus list only the models the admin allows.
+- When the model can't answer, the reply is a plain message with a request id to pass on to the operator.
+- New conversations and memories stop at the admin's limits, with a message saying so, and the admin can close registration.
+- A memory import whose `[importance: …]` is not a number from 0 to 1 is refused, naming the line, and nothing from the file is saved.
+
+For operators:
+- A request body over 1 MiB is answered 413 before it is read; `RAVEL_MAX_BODY_BYTES` can lower the limit.
+- `/docs`, `/redoc` and `/openapi.json` are off unless `RAVEL_API_DOCS=true`.
+- The admin settings are enforced, a request can name only an allowed model (by default only the default model), and the Admin page's guard threshold field is gone: the threshold is set in the security policy. An unknown setting or a value that is not valid is answered 400.
+- When `RAVEL_ADMIN_EMAIL` names an existing account that is not an admin, the server logs a warning, and it does not start if there is no admin account at all.
+- An error while asking the model is logged with its request id; the caller gets only the id.
+- `GET /api/health` asks Ollama at most once every 10 seconds, and names the default model only to a logged-in caller.
+- A memory's importance is a number from 0 to 1 everywhere: the API answers 422 to any other.
 
 ---
 
@@ -135,8 +157,8 @@ pytest backend/tests/ -v
 # Run frontend tests
 cd frontend && npm test && cd ..
 
-# Run Python linting and code style verification
-ruff check backend/
+# Run Python linting and code style verification, over the whole repository
+ruff check .
 
 # Verify Nuxt static generation
 cd frontend && npm run generate
@@ -150,13 +172,19 @@ The server is configured by environment variables, set where it is deployed.
 
 | Variable | Default | What it sets |
 |---|---|---|
-| `RAVEL_ADMIN_EMAIL`, `RAVEL_ADMIN_PASSWORD` | none | The admin account, made at startup if no account has that email. Without them there is no admin (registering always makes a user) and the server says so at startup; with only one of the two it does not start. |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | The Ollama server every query, chat and health check calls. A request can name a model on it, never another address. |
+| `RAVEL_ADMIN_EMAIL`, `RAVEL_ADMIN_PASSWORD` | none | The admin account, made at startup if no account has that email. Without them there is no admin (registering always makes a user) and the server says so at startup; with only one of the two it does not start. An existing account with that email is left as it is: when it is not an admin, the server logs a warning, and when there is also no admin account, it does not start (set another email). |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | The Ollama server every query, chat and health check calls. A request can name only a model the admin allows on it (see Admin settings), never another address. |
 | `RAVEL_JWT_SECRET` | a key file | The key that signs login tokens, 32 characters or more. Without it the server writes one to `backend/data/.secret_key`, readable by the server's user only. |
 | `RAVEL_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | The web origins, other than the server's own, whose pages may call the API from a browser. The built frontend is served by the server itself and needs none. A wildcard is refused. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where `python app.py` listens. |
+| `RAVEL_API_DOCS` | off | Set to `true` to serve the API's own documentation at `/docs`, `/redoc` and `/openapi.json`. Off, those addresses serve the web app like any other page. |
+| `RAVEL_MAX_BODY_BYTES` | `1048576` (1 MiB) | The largest request body the server reads, JSON or upload, in bytes. A larger one is answered 413 before any of it is read. It can be set lower, from 1 byte, but not higher: 1 MiB holds the largest memory import (1 MB) with its form fields. |
 
-Login attempts are limited to 5 a minute per client address and per account. An account that is not an admin can send 20 prompts a minute to the model, through `/api/query` and `/api/chat` together. The counts are kept in the server process, so run one process, and when the server is behind a reverse proxy tell uvicorn which proxy to trust for the client address (`--forwarded-allow-ips`, or the `FORWARDED_ALLOW_IPS` environment variable, which `docker-compose.yml` passes on).
+**Login limits.** One client address can make 5 login attempts a minute; the next is answered 429. On each account, failed logins are counted for 15 minutes. After 5 of them, the next attempt has to wait 1 second after the last failure, and the wait doubles with each new failure, up to 5 minutes; an attempt that comes sooner is answered 429 with a `Retry-After` header, and its password is not checked. An address that has had no failed login on that account in those 15 minutes does not wait, so failed logins from somewhere else don't keep the owner out. Once an account has had 20 failed logins in 15 minutes, every address waits. An email with no account is counted and answered the same way. A password change (`PUT /api/auth/me`) checks the current password under the same limits, and a wrong one counts as a failed login on the account.
+
+**Admin settings.** On the Admin page, an admin sets whether new accounts can register (when closed, registering is answered 403), the most conversations and the most memories one account can have (1 to 100,000; at the limit a new conversation or memory is answered 403, and an import or the memories taken from chats stop there), whether memories are taken from chats, the default model, which a request that names no model is sent to, and the other models a request may name (up to 20; by default none, so only the default model). A request that names any other model is answered 400, admins' requests included. A setting the server doesn't know, or a value that isn't valid, is answered 400 and nothing is saved. The guard's threshold is set in the security policy.
+
+An account that is not an admin can send 20 prompts a minute to the model, through `/api/query` and `/api/chat` together. The counts are kept in the server process, so run one process, and when the server is behind a reverse proxy tell uvicorn which proxy to trust for the client address (`--forwarded-allow-ips`, or the `FORWARDED_ALLOW_IPS` environment variable, which `docker-compose.yml` passes on).
 
 ---
 
@@ -170,7 +198,10 @@ Every route under `/api` needs `Authorization: Bearer <jwt_token>`, except `GET 
 | `POST` | `/api/auth/register` | Register a new user (password of 8 characters to 72 bytes) |
 | `POST` | `/api/auth/login` | Authenticate user credentials and receive JWT bearer token |
 | `GET` | `/api/auth/me` | Fetch active user profile and role |
-| `POST` | `/api/auth/logout` | Revoke active session token |
+| `PUT` | `/api/auth/me` | Change the display name, or the password (with `current_password`); a new password ends every other session of the account, and the session that made the change stays |
+| `POST` | `/api/auth/logout` | Revoke this session's token; answers 500 when it could not be revoked, and the session then stays valid |
+
+Registering an email that already has an account is answered 409. Registering logs the new account in at once, and the server sends no email to confirm an address, so it can't give that email the same answer as a new one: it would have to log the caller into an account that isn't theirs, or hand out a login that doesn't work. Registration counts toward the same 5 attempts a minute per address as logging in, and an admin can close it.
 
 ### Security Gateway & Pipeline
 | Method | Endpoint | Description |
@@ -178,7 +209,8 @@ Every route under `/api` needs `Authorization: Bearer <jwt_token>`, except `GET 
 | `POST` | `/api/chat` | Main shielded conversation route with stage flags (only an admin can switch the guard off) |
 | `POST` | `/api/query` | Single-turn prompt submission through the security pipeline |
 | `POST` | `/api/query/raw` | **admin** Bypass security pipeline for red-team benchmarking |
-| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open) |
+| `GET` | `/api/models` | The models a request may name, the default first |
+| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open). Ollama is asked at most once every 10 seconds; the default model is named only to a logged-in caller |
 | `GET` | `/api/telemetry` | Latency metrics of the caller's own requests; of every request for an admin |
 | `GET` | `/api/requests/history` | The caller's own processed queries; every query for an admin |
 | `POST` | `/api/reset-metrics` | **admin** Reset telemetry counters and transaction logs |
@@ -188,11 +220,11 @@ Every route under `/api` needs `Authorization: Bearer <jwt_token>`, except `GET 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/api/memories` | Retrieve stored memories filtered by persona template |
-| `POST` | `/api/memories` | Manually store an agent memory with importance score |
-| `PUT` | `/api/memories/{id}` | Update memory content or importance |
+| `POST` | `/api/memories` | Manually store an agent memory with importance score (0 to 1; any other value is answered 422) |
+| `PUT` | `/api/memories/{id}` | Update memory content or importance (0 to 1) |
 | `DELETE` | `/api/memories/{id}` | Delete memory from the vector index |
 | `GET` | `/api/memories/export` | Export memory bank to Markdown |
-| `POST` | `/api/memories/import` | Import memory bank from Markdown |
+| `POST` | `/api/memories/import` | Import memory bank from Markdown. A line whose `[importance: …]` is not a number from 0 to 1 is answered 400, naming the line, and nothing from the file is saved |
 
 ### Administration & Policies
 | Method | Endpoint | Description |

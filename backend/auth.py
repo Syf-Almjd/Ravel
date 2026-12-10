@@ -4,6 +4,7 @@ Handles user registration, login, logout, and profile updates.
 All routes are prefixed with /api/auth.
 """
 
+import logging
 import re  # For email validation regex
 import uuid  # For generating unique user IDs
 from datetime import UTC, datetime
@@ -11,11 +12,19 @@ from datetime import UTC, datetime
 import bcrypt  # For secure password hashing (industry standard)
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
 
+from admin import read_setting
 from database import Session as SessionModel
 from database import User, get_db
-from middleware import check_rate_limit, create_jwt, require_auth
+from middleware import (
+    check_login_wait,
+    check_rate_limit,
+    create_jwt,
+    record_failed_login,
+    require_auth,
+)
 
 # This groups all auth routes under /api/auth/*
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -113,8 +122,10 @@ def ensure_admin(db: DBSession, email: str | None, password: str | None) -> bool
     """Make the admin account the deployment names (RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD), if it isn't there.
 
     This is the only way an account starts as an admin; registering never makes one. An account that already
-    has this email is left as it is. Returns True when the account was made, and False when neither setting is set.
-    Raises ValueError when only one of the two is set, or when they would not pass registration."""
+    has this email is left as it is; when it is not an admin, a warning is logged. Returns True when the account
+    was made, and False when neither setting is set or the account is there.
+    Raises ValueError when only one of the two is set, when they would not pass registration, or when the email
+    belongs to an account that is not an admin and there is no admin, so that the server does not start without one."""
     if not email and not password:
         return False
     if not email or not password:
@@ -124,7 +135,18 @@ def ensure_admin(db: DBSession, email: str | None, password: str | None) -> bool
     valid, message = _validate_password(password)
     if not _validate_email(email) or not valid:
         raise ValueError(f"RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD: {message or 'invalid email address'}")
-    if db.query(User).filter_by(email=email).first():
+    existing = db.query(User).filter_by(email=email).first()
+    if existing:
+        if existing.role != "admin":
+            if not db.query(User).filter_by(role="admin").first():
+                raise ValueError(
+                    "RAVEL_ADMIN_EMAIL names an account that is not an admin, and there is no admin account: "
+                    "set RAVEL_ADMIN_EMAIL to an email no account has, then start the server again"
+                )
+            logging.getLogger("ravel").warning(
+                "RAVEL_ADMIN_EMAIL names an existing account that is not an admin. It is left as it is: "
+                "no account is made an admin from RAVEL_ADMIN_EMAIL."
+            )
         return False
     db.add(User(
         id=str(uuid.uuid4()),
@@ -160,6 +182,10 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
     """Create a new account, always with the role "user". The admin account comes from the deployment."""
     # Prevent spam — limit how many registrations per address
     check_rate_limit(client_address(request))
+
+    # An admin can close registration; then every request is answered the same way
+    if not read_setting(db, "registration_enabled"):
+        raise HTTPException(403, "Registration is closed on this server")
 
     # Make sure the email looks valid
     if not _validate_email(body.email):
@@ -215,16 +241,18 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
 @router.post("/login", response_model=AuthResponse)
 async def login(body: LoginRequest, request: Request, db: DBSession = Depends(get_db)):
     """Authenticate with email and password. Returns a JWT token on success."""
-    # Limit the attempts made from one address, and the attempts made on one account from anywhere
+    # Limit the attempts made from one address, and make an account wait between attempts after failed logins
     email = body.email.lower().strip()
-    check_rate_limit(client_address(request))
-    check_rate_limit(f"account:{email}")
+    address = client_address(request)
+    check_rate_limit(address)
+    check_login_wait(email, address)
 
     # Look up the user by email, and check the password against the stored hash.
     # An unknown email is checked against a stand-in hash, so that both answers take the same time.
     user = db.query(User).filter_by(email=email).first()
     password_ok = _verify_password(body.password, user.password_hash if user else _NO_ACCOUNT_HASH)
     if not user or not password_ok:
+        record_failed_login(email, address)
         raise HTTPException(401, "Invalid email or password")  # Vague message to avoid leaking info
 
     # Check if the account was suspended by an admin
@@ -251,25 +279,14 @@ async def login(body: LoginRequest, request: Request, db: DBSession = Depends(ge
 
 @router.post("/logout")
 async def logout(request: Request, user: User = Depends(require_auth), db: DBSession = Depends(get_db)):
-    """Log out by revoking the JWT token so it can't be used again."""
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.startswith("Bearer "):
-        from middleware import decode_jwt
-        try:
-            payload = decode_jwt(auth_header[7:])  # Decode the JWT (skip "Bearer ")
-            jti = payload.get("jti")  # jti = unique token ID
-            if jti:
-                # Mark this session as revoked in the database
-                session = db.query(SessionModel).filter_by(token_jti=jti).first()
-                if session:
-                    session.revoked = True
-                else:
-                    session = SessionModel(token_jti=jti, user_id=user.id, revoked=True)
-                    db.add(session)
-                db.commit()
-        except Exception:
-            pass  # If decoding fails, just say logout succeeded anyway
-
+    """Log out by revoking this session, so its token can't be used again. Answers 500 when it could not be revoked."""
+    try:
+        revoked = db.query(SessionModel).filter_by(token_jti=request.state.session_jti).update({SessionModel.revoked: True})
+        db.commit()
+    except SQLAlchemyError:
+        revoked = 0  # Nothing was committed; the request's database session is closed, and so rolled back, after it
+    if revoked != 1:
+        raise HTTPException(500, "Logging out failed: the session could not be ended. Try again.")
     return {"message": "Logged out successfully"}
 
 
@@ -282,10 +299,13 @@ async def get_profile(user: User = Depends(require_auth)):
 @router.put("/me", response_model=UserResponse)
 async def update_profile(
     body: UpdateProfileRequest,
+    request: Request,
     user: User = Depends(require_auth),
     db: DBSession = Depends(get_db),
 ):
-    """Update the current user's display name, avatar initials, or password."""
+    """Update the current user's display name, avatar initials, or password.
+
+    A new password ends every other session of the account; the session that made the change stays."""
     # Update display name if provided
     if body.display_name:
         user.display_name = body.display_name.strip()
@@ -300,12 +320,20 @@ async def update_profile(
     if body.new_password:
         if not body.current_password:
             raise HTTPException(400, "Current password is required to set a new password")
+        # The same limits as a login: per address, and a wait on the account after failed checks
+        address = client_address(request)
+        check_rate_limit(address)
+        check_login_wait(user.email, address)
         if not _verify_password(body.current_password, user.password_hash):
+            record_failed_login(user.email, address)
             raise HTTPException(400, "Current password is incorrect")
         valid, msg = _validate_password(body.new_password)
         if not valid:
             raise HTTPException(400, msg)
         user.password_hash = _hash_password(body.new_password)
+        db.query(SessionModel).filter(
+            SessionModel.user_id == user.id, SessionModel.token_jti != request.state.session_jti
+        ).update({SessionModel.revoked: True})
 
     db.commit()
     db.refresh(user)

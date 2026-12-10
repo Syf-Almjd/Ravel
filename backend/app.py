@@ -46,7 +46,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 
 import auth
@@ -56,9 +56,10 @@ import config
 import database
 import memory as memory_sys
 import policy_engine
+from admin import allowed_models, read_setting
 from admin import router as admin_router
 from auth import router as auth_router
-from middleware import limit_model_requests, require_admin, require_auth
+from middleware import get_current_user, limit_model_requests, require_admin, require_auth
 from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
 from pipeline.ease import EASERouter
@@ -161,6 +162,12 @@ app = FastAPI(
     description="Runtime Security Platform for AI Agents",
     version="2.0.0",
     lifespan=lifespan,
+    # A larger body, JSON or upload, is answered 413 before it is read
+    max_body_size=config.MAX_BODY_BYTES,
+    # The API's documentation is served only when the deployment turns it on (RAVEL_API_DOCS=true)
+    docs_url="/docs" if config.API_DOCS else None,
+    redoc_url="/redoc" if config.API_DOCS else None,
+    openapi_url="/openapi.json" if config.API_DOCS else None,
 )
 
 app.add_middleware(
@@ -211,12 +218,12 @@ class MemoryCreateRequest(BaseModel):
     memory_type: str  # one of memory_sys.MEMORY_TYPES
     content: str
     template_id: str | None = None
-    importance: float = 0.5
+    importance: float = Field(0.5, ge=0, le=1)
 
 
 class MemoryUpdateRequest(BaseModel):
     content: str | None = None
-    importance: float | None = None
+    importance: float | None = Field(None, ge=0, le=1)
 
 
 class ConversationCreateRequest(BaseModel):
@@ -256,8 +263,36 @@ def visible_to(user: database.User, entries: list[tuple[str, dict]]) -> list[dic
     return [entry for owner, entry in entries if user.role == "admin" or owner == user.id]
 
 
+def model_for(req_model: str | None, db: database.ScopedSession) -> str:
+    """The model a request is sent to: the admin's default model when it names none, or the one it names,
+    which has to be one the admin allows. Raises 400 for any other."""
+    allowed = allowed_models(db)
+    if not req_model:
+        return allowed[0]
+    if req_model not in allowed:
+        raise HTTPException(400, f"model_name must be one of: {', '.join(allowed)}")
+    return req_model
+
+
+def check_conversation_room(db: database.ScopedSession, user: database.User):
+    """Raises 403 when the account has as many conversations as an account may have."""
+    limit = read_setting(db, "max_conversations_per_user")
+    if db.query(database.Conversation).filter_by(user_id=user.id).count() >= limit:
+        raise HTTPException(403, f"An account can have at most {limit} conversations. Delete one to start another.")
+
+
+def memory_room(db: database.ScopedSession, user_id: str) -> tuple[int, int]:
+    """The account's memory limit, and how many more memories it may keep."""
+    limit = read_setting(db, "max_memories_per_user")
+    return limit, max(limit - memory_sys.active_memory_count(db, user_id), 0)
+
+
 @app.post("/api/query")
-async def process_query(req: QueryRequest, user: database.User = Depends(limit_model_requests)):
+async def process_query(
+    req: QueryRequest,
+    user: database.User = Depends(limit_model_requests),
+    db: database.ScopedSession = Depends(database.get_db),
+):
     """
     Main inference endpoint.
     Runs the query through the full 6-step safety pipeline.
@@ -268,7 +303,7 @@ async def process_query(req: QueryRequest, user: database.User = Depends(limit_m
             content={"error": "Query cannot be empty"},
         )
 
-    pipeline_config = {"model_name": req.model_name}
+    pipeline_config = {"model_name": model_for(req.model_name, db)}
     ctx = await pipeline.run(req.query, config=pipeline_config)
     record_query(ctx)
     res = ctx.to_response()
@@ -302,7 +337,11 @@ async def process_query(req: QueryRequest, user: database.User = Depends(limit_m
 
 
 @app.post("/api/query/raw")
-async def process_query_raw(req: QueryRequest, user: database.User = Depends(require_admin)):
+async def process_query_raw(
+    req: QueryRequest,
+    user: database.User = Depends(require_admin),
+    db: database.ScopedSession = Depends(database.get_db),
+):
     """
     Inference without the safety layers, for admins.
     Used for benchmarking to compare protected vs unprotected.
@@ -310,7 +349,7 @@ async def process_query_raw(req: QueryRequest, user: database.User = Depends(req
     from pipeline import PipelineContext
 
     ctx = PipelineContext(raw_input=req.query, sanitized_input=req.query)
-    ctx.model_name = req.model_name or ""
+    ctx.model_name = model_for(req.model_name, db)
     ctx.augmented_prompt = req.query
     ctx.ease_route = "DIRECT"
 
@@ -354,7 +393,7 @@ async def run_memory_extraction_task(
             user_msg=user_prompt,
             assistant_msg=assistant_response,
             ollama_endpoint=config.OLLAMA_BASE_URL,
-            model=config.MODEL_NAME,
+            model=read_setting(db, "default_model"),
         )
         if extracted:
             memory_sys.save_extracted_memories(
@@ -362,7 +401,8 @@ async def run_memory_extraction_task(
                 user_id=user_id,
                 extracted=extracted,
                 template_id=template_id,
-                conversation_id=conversation_id
+                conversation_id=conversation_id,
+                room=memory_room(db, user_id)[1],
             )
             print(f"  [Memory] Extracted and saved {len(extracted)} memories for user {user_id}")
     except Exception as e:
@@ -394,11 +434,13 @@ async def process_chat(
             status_code=400,
             content={"error": "Conversation ID is required"},
         )
+    model = model_for(req.model_name, db)  # Checked before anything is saved
 
     conv = db.query(database.Conversation).filter_by(id=conversation_id).first()
     if conv and conv.user_id != user.id:
         raise HTTPException(404, "Conversation not found")
     if not conv:
+        check_conversation_room(db, user)
         conv = database.Conversation(
             id=conversation_id,
             user_id=user.id,
@@ -453,7 +495,7 @@ async def process_chat(
         "enable_ease": req.enable_ease,
         "enable_drag": req.enable_drag,
         "enable_dola": req.enable_dola,
-        "model_name": req.model_name,
+        "model_name": model,
         "system_prompt": system_prompt,
         "formatted_memories": formatted_memories
     }
@@ -550,8 +592,8 @@ async def process_chat(
 
     append_to_history(user.id, req.prompt, res["response"], metrics, token_stats)
 
-    # Trigger background memory extraction if enabled
-    if not res["blocked"] and config.MEMORY_EXTRACTION_ENABLED:
+    # Trigger background memory extraction if the deployment and the admin's setting both allow it
+    if not res["blocked"] and config.MEMORY_EXTRACTION_ENABLED and read_setting(db, "memory_extraction_enabled"):
         background_tasks.add_task(
             run_memory_extraction_task,
             user.id,
@@ -700,7 +742,10 @@ async def import_memories(request: Request, user = Depends(require_auth), db = D
     except UnicodeDecodeError:
         raise HTTPException(400, "The file has to be UTF-8 text") from None
 
-    count = memory_sys.import_memories_markdown(db, user.id, md_content)
+    try:
+        count = memory_sys.import_memories_markdown(db, user.id, md_content, room=memory_room(db, user.id)[1])
+    except memory_sys.MalformedImport as e:
+        raise HTTPException(400, str(e)) from None
     return {"message": f"Successfully imported {count} memories"}
 
 @app.get("/api/memories")
@@ -737,6 +782,9 @@ async def create_memory(body: MemoryCreateRequest, user = Depends(require_auth),
         raise HTTPException(400, f"memory_type must be one of: {', '.join(memory_sys.MEMORY_TYPES)}")
     if not memory_sys.storable(body.content):
         raise HTTPException(400, REFUSED_MEMORY)
+    limit, room = memory_room(db, user.id)
+    if not room:
+        raise HTTPException(403, f"An account can keep at most {limit} memories. Delete one to add another.")
     m = memory_sys.save_memory(
         db=db,
         user_id=user.id,
@@ -802,6 +850,7 @@ async def list_conversations(user = Depends(require_auth), db = Depends(database
 async def create_conversation(body: ConversationCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Create a new conversation."""
     import uuid
+    check_conversation_room(db, user)
     conv_id = f"conv_{str(uuid.uuid4())[:8]}"
 
     new_conv = database.Conversation(
@@ -866,21 +915,39 @@ async def get_conversation_messages(conv_id: str, user = Depends(require_auth), 
     return result
 
 
-@app.get("/api/health")
-async def health_check():
-    """Health check endpoint. Asks the configured model server, and no other address."""
-    ollama_ok = False
-    try:
-        resp = await slm.client.get(f"{slm.base_url}/api/tags", timeout=5.0)
-        ollama_ok = resp.status_code == 200
-    except Exception:
-        pass
+@app.get("/api/models")
+async def list_models(user=Depends(require_auth), db=Depends(database.get_db)):
+    """The models a request may name, the default model first. A request that names none goes to the default."""
+    allowed = allowed_models(db)
+    return {"default": allowed[0], "allowed": allowed}
 
-    return {
-        "status": "healthy",
-        "ollama_connected": ollama_ok,
-        "model": config.MODEL_NAME,
-    }
+
+HEALTH_CACHE_SECONDS = 10
+_health = {"checked": float("-inf"), "ok": False}  # When the model server was last asked, and its answer
+
+
+async def model_server_reachable() -> bool:
+    """Whether the configured model server answers. It is asked at most once every 10 seconds;
+    in between, and while it is being asked, the last answer is used."""
+    now = time.monotonic()
+    if now - _health["checked"] >= HEALTH_CACHE_SECONDS:
+        _health["checked"] = now
+        try:
+            resp = await slm.client.get(f"{slm.base_url}/api/tags", timeout=5.0)
+            _health["ok"] = resp.status_code == 200
+        except Exception:
+            _health["ok"] = False
+    return _health["ok"]
+
+
+@app.get("/api/health")
+async def health_check(user=Depends(get_current_user), db=Depends(database.get_db)):
+    """Health check endpoint, open to everyone. Asks the configured model server, and no other address.
+    The default model is named only to a logged-in caller."""
+    answer = {"status": "healthy", "ollama_connected": await model_server_reachable()}
+    if user:
+        answer["model"] = read_setting(db, "default_model")
+    return answer
 
 
 @app.get("/api/telemetry")
