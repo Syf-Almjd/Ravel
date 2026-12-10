@@ -70,7 +70,9 @@ const LINKS = [
   '[x](//example.com)',
   '[x](/relative)',
   '<javascript:alert(1)>',
-  '[x]: javascript:alert(1)\n\n[x]'
+  '[x]: javascript:alert(1)\n\n[x]',
+  "[x](javascript:alert('https://example.com'))",
+  '[x](x-mailto:someone@example.com)'
 ]
 
 for (const link of LINKS) {
@@ -89,6 +91,15 @@ test('a link to a web or mail address is kept, and opens apart from the app', ()
   assert.match(renderMarkdown('[site](http://example.com)'), /<a href="http:\/\/example.com" /)
   assert.match(renderMarkdown('[mail](mailto:someone@example.com)'), /<a href="mailto:someone@example.com" /)
   assert.match(renderMarkdown('see https://example.com/page now'), /<a href="https:\/\/example.com\/page" target="_blank"/)
+})
+
+test('the scheme of a link is read whatever its case', () => {
+  assert.match(renderMarkdown('[site](HTTPS://EXAMPLE.COM)'), /<a href="HTTPS:\/\/EXAMPLE.COM" /)
+})
+
+test('every character that could start or end markup is escaped', () => {
+  assert.equal(renderMarkdown('<b>x</b>').trim(), '<p>&lt;b&gt;x&lt;/b&gt;</p>')
+  assert.equal(renderMarkdown("![it's & \"so\"](https://example.com/p.png)").trim(), '<p>it&#39;s &amp; &quot;so&quot;</p>')
 })
 
 test('a quote in a link cannot close the attribute', () => {
