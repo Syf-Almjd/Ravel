@@ -256,3 +256,10 @@ def test_a_profile_change_without_a_new_password_keeps_every_session(client):
     other = {"Authorization": f"Bearer {client.post('/api/auth/login', json=login).json()['token']}"}
     assert client.put("/api/auth/me", json={"display_name": "Renamed"}, headers=this).status_code == 200
     assert client.get("/api/auth/me", headers=other).status_code == 200
+
+
+def test_registering_counts_toward_the_same_five_attempts_a_minute_as_logging_in(client, regular_user):
+    """As the README says beside the answer for an email that already has an account (409)."""
+    assert [login(client, f"user{n}@example.com") for n in range(3)] == [401] * 3
+    assert [register(client, email=e).status_code for e in ("user@example.com", "new@example.com")] == [409, 200]
+    assert register(client, email="third@example.com").status_code == 429
