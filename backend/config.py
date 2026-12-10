@@ -6,6 +6,7 @@ Change any value here and it affects the whole pipeline.
 """
 
 import os
+import re
 from urllib.parse import urlsplit
 
 # ─── SLM Backend ─────────────────────────────────────────────
@@ -91,6 +92,22 @@ def origins(value: str) -> list[str]:
 # The web origins, other than the server's own, whose pages may call the API from a browser.
 # The built frontend is served by this server and needs none; the default is the frontend's dev server.
 CORS_ORIGINS = origins(os.environ.get("RAVEL_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"))
+
+# The largest request body the server reads, checked before any of it is read. The default, 1 MiB, holds
+# a 1 MB memory import with its form fields; RAVEL_MAX_BODY_BYTES can set it lower, never higher.
+MAX_BODY_BYTES_CEILING = 1_048_576
+
+
+def body_limit(value: str | None) -> int:
+    """The request body limit from its setting: a whole number of bytes from 1 to 1 MiB, or 1 MiB when it isn't set."""
+    if value is None:
+        return MAX_BODY_BYTES_CEILING
+    if not re.fullmatch(r"[0-9]+", value) or not 1 <= int(value) <= MAX_BODY_BYTES_CEILING:
+        raise ValueError(f"RAVEL_MAX_BODY_BYTES must be a whole number from 1 to {MAX_BODY_BYTES_CEILING}, not {value!r}")
+    return int(value)
+
+
+MAX_BODY_BYTES = body_limit(os.environ.get("RAVEL_MAX_BODY_BYTES"))
 
 # ─── Auth & Database ──────────────────────────────────────────
 DATABASE_URL = "sqlite:///data/ravel.db"  # SQLite database file location
