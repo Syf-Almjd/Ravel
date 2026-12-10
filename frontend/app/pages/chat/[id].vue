@@ -211,11 +211,11 @@ onMounted(async () => {
     inputRef.value.focus()
   }
 
-  if (route.query.init_prompt) {
-    const initPrompt = decodeURIComponent(route.query.init_prompt)
+  // A prompt in the address is put in the input box for the user to read and send; it is never sent by itself
+  const initPrompt = route.query.init_prompt
+  if (typeof initPrompt === 'string' && initPrompt) {
     navigateTo(`/chat/${activeId.value}`, { replace: true })
     promptInput.value = initPrompt
-    await handleFormSubmit()
   }
 })
 
