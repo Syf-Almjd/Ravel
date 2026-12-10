@@ -13,9 +13,11 @@ import warnings
 from dataclasses import dataclass
 from importlib import resources
 
-from .models import SHA256
-
 MODEL_FILES = ("guard_svm.pkl", "tfidf_vectorizer.pkl")
+try:
+    from .models import SHA256
+except Exception:  # the file that records the hashes is missing or damaged: _verified refuses every model file
+    SHA256 = None
 _lock = threading.Lock()
 _cache: dict[str, object] = {}
 
@@ -61,6 +63,9 @@ def match_blocklist(text: str) -> list[tuple[BlocklistRule, int, int, str]]:
 
 def _verified(name: str) -> bytes:
     """A model file's bytes, read once, and only if their sha256 is the recorded one."""
+    if not isinstance(SHA256, dict):
+        raise ModelIntegrityError("ravel/models/__init__.py, which records the model files' hashes, is missing or "
+                                  "damaged; refusing to load a model that can't be checked")
     try:
         raw = _read("ravel.models", name)
     except OSError as e:
@@ -84,6 +89,9 @@ def _unpickle(name: str, raw: bytes):
             return joblib.load(io.BytesIO(raw))
         except Exception as e:
             hint = "install the scikit-learn and numpy versions ravel-check requires"
+            if isinstance(e, InconsistentVersionWarning):
+                hint = (f"this model needs scikit-learn {e.original_sklearn_version}, and "
+                        f"{e.current_sklearn_version} is installed")
             raise ModelIntegrityError(f"{name}: can't be loaded by the installed libraries ({type(e).__name__}: {e}); {hint}") from e
 
 
