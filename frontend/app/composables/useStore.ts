@@ -2,7 +2,6 @@ import { ref, computed } from 'vue'
 
 const DEFAULT_SETTINGS = {
   theme: 'white',
-  ollamaEndpoint: 'http://localhost:11434',
   selectedModel: 'gemma3:1b'
 }
 
