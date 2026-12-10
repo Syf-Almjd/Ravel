@@ -888,8 +888,8 @@ async def get_requests_history(user: database.User = Depends(require_auth)):
 
 
 @app.get("/api/metrics")
-async def get_metrics(user: database.User = Depends(require_auth)):
-    """Dashboard metrics endpoint."""
+async def get_metrics(user: database.User = Depends(require_admin)):
+    """Dashboard metrics, with the start of the latest prompts of every user. For admins."""
     return get_dashboard_stats()
 
 

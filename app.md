@@ -326,7 +326,7 @@ pipeline.add("ris", RISScorer())
 | `/api/memories` | GET/POST/PUT/DELETE | Manage agent memories | Yes |
 | `/api/memories/export` | GET | Export memories as Markdown | Yes |
 | `/api/memories/import` | POST | Import memories from Markdown | Yes |
-| `/api/metrics` | GET | Dashboard statistics | Yes |
+| `/api/metrics` | GET | Dashboard statistics and the latest prompts | Admin |
 | `/api/metrics/prometheus` | GET | Prometheus metrics | Admin |
 | `/api/policy` | GET/POST | View/update security policy (YAML) | Admin |
 | `/api/benchmark` | POST | Run pipeline benchmarks | Admin |
