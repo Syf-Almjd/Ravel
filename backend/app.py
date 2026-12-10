@@ -57,7 +57,7 @@ import memory as memory_sys
 import policy_engine
 from admin import router as admin_router
 from auth import router as auth_router
-from middleware import require_admin, require_auth
+from middleware import limit_model_requests, require_admin, require_auth
 from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
 from pipeline.ease import EASERouter
@@ -251,7 +251,7 @@ def visible_to(user: database.User, entries: list[tuple[str, dict]]) -> list[dic
 
 
 @app.post("/api/query")
-async def process_query(req: QueryRequest, user: database.User = Depends(require_auth)):
+async def process_query(req: QueryRequest, user: database.User = Depends(limit_model_requests)):
     """
     Main inference endpoint.
     Runs the query through the full 6-step safety pipeline.
@@ -369,7 +369,7 @@ async def run_memory_extraction_task(
 async def process_chat(
     req: ChatRequest,
     background_tasks: BackgroundTasks,
-    user: database.User = Depends(require_auth),
+    user: database.User = Depends(limit_model_requests),
     db: database.ScopedSession = Depends(database.get_db),
 ):
     """
