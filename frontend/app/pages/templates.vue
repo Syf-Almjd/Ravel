@@ -141,7 +141,7 @@ onMounted(async () => {
 
 const startSession = async (tpl) => {
   const newConv = await createConversation(`${tpl.name} Session`, tpl.id, tpl.category)
-  navigateTo(`/chat/${newConv.id}`)
+  if (newConv) navigateTo(`/chat/${newConv.id}`)
 }
 
 const handleCreateTemplate = async () => {

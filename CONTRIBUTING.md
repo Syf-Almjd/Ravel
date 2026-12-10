@@ -82,7 +82,7 @@ source .venv/bin/activate
 pytest backend/tests/ -v
 
 # Run Python linting checks
-ruff check backend/
+ruff check .
 ```
 
 - Every bug fix should be accompanied by a regression test in `backend/tests/`.

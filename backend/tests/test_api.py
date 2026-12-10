@@ -9,7 +9,7 @@ def test_health_check_endpoint(client):
     data = resp.json()
     assert data["status"] == "healthy"
     assert "ollama_connected" in data
-    assert "model" in data
+    assert "model" not in data  # named only to a logged-in caller
 
 
 def test_query_safe(client, regular_user):
@@ -71,11 +71,11 @@ def test_admin_settings_get_and_update(client, admin_user):
 
     resp_put = client.put(
         "/api/admin/settings",
-        json={"max_conversations_per_user": "250"},
+        json={"max_conversations_per_user": 250},
         headers=admin_headers,
     )
     assert resp_put.status_code == 200
 
     # Verify updated
     resp_get2 = client.get("/api/admin/settings", headers=admin_headers)
-    assert resp_get2.json()["max_conversations_per_user"] == "250"
+    assert resp_get2.json()["max_conversations_per_user"] == 250

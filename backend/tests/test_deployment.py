@@ -75,6 +75,14 @@ def test_the_model_server_is_a_pinned_release_reachable_only_by_the_app():
     assert "ports" not in ollama
 
 
+def test_ci_lints_every_python_file_in_the_repository():
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+        steps = yaml.safe_load(f)["jobs"]["backend-test"]["steps"]
+    lint = [step for step in steps if "ruff" in step.get("run", "") and "pip install" not in step["run"]]
+    assert len(lint) == 1 and "working-directory" not in lint[0]
+    assert lint[0]["run"].split() == ["ruff", "check", "."]
+
+
 def test_the_app_is_published_on_this_machine_only():
     assert compose()["ravel"]["ports"] == ["127.0.0.1:8000:8000"]
 
@@ -84,7 +92,7 @@ def test_the_proxy_trusted_for_the_client_address_is_set_by_the_deployment():
     assert "FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}" in compose()["ravel"]["environment"]
 
 
-@pytest.mark.parametrize("name", ["RAVEL_JWT_SECRET", "RAVEL_CORS_ORIGINS"])
+@pytest.mark.parametrize("name", ["RAVEL_JWT_SECRET", "RAVEL_CORS_ORIGINS", "RAVEL_MAX_BODY_BYTES", "RAVEL_API_DOCS"])
 def test_an_optional_setting_reaches_the_app_only_when_it_is_set(name):
     """Named without a value, compose passes the variable when it is set and leaves it out when it is not,
     so an unset value never reaches the server as an empty string."""

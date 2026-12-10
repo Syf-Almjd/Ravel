@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { Renderer } from 'marked'
+
 import { onlyRendererMarkup, renderMarkdown } from '../app/utils/markdown.js'
 
 // Every tag in the output has to be one the renderer writes for Markdown, with only the attributes it writes.
@@ -230,3 +232,16 @@ test('the output check accepts only the markup the renderer writes', () => {
   }
 })
 
+
+// The pieces this file leaves to the Markdown reader (paragraphs, bold, headings and so on) are checked too:
+// if one of them writes markup the renderer doesn't, as a new version of the reader might, the message is plain text.
+for (const [piece, written] of [
+  ['strong', '<strong onmouseover="alert(1)">bold</strong>'],
+  ['paragraph', '<p><img src=x onerror=alert(1)></p>\n']
+]) {
+  test(`when the reader's ${piece} writes other markup, the whole message is shown as plain text`, (t) => {
+    const reader = t.mock.method(Renderer.prototype, piece, () => written)
+    assert.equal(renderMarkdown('**bold** & <b>x</b>'), '<p>**bold** &amp; &lt;b&gt;x&lt;/b&gt;</p>')
+    assert.ok(reader.mock.callCount() > 0)
+  })
+}

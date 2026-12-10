@@ -97,12 +97,17 @@
 </template>
 
 <script setup>
-const { currentUser, isAdmin, logout } = useAuth()
+const { currentUser, isAdmin, logout, clearAuth } = useAuth()
 const { showConfirm } = useStore()
 
 const handleLogout = async () => {
-  if (await showConfirm('Are you sure you want to log out?')) {
-    await logout()
+  if (!(await showConfirm('Are you sure you want to log out?'))) return
+  const failure = await logout()
+  if (failure && await showConfirm(
+    `${failure} The session stays valid until it expires. Log out of this browser anyway?`,
+    'The server could not end this session'
+  )) {
+    clearAuth()
   }
 }
 </script>

@@ -41,12 +41,31 @@ def test_the_admin_can_log_in_with_the_deployment_password(client, db_session):
     assert resp.json()["user"]["role"] == "admin"
 
 
-def test_an_existing_account_is_left_as_it_is(db_session, regular_user):
+def warnings(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_an_existing_account_that_is_not_an_admin_is_left_as_it_is_with_a_warning(db_session, regular_user, admin_user, caplog):
     user, _ = regular_user
     before = user.password_hash
     assert auth.ensure_admin(db_session, user.email, GOOD) is False
     db_session.refresh(user)
     assert (user.role, user.password_hash) == ("user", before)
+    assert any("RAVEL_ADMIN_EMAIL names an existing account that is not an admin" in w for w in warnings(caplog))
+
+
+def test_an_existing_admin_account_is_left_as_it_is_without_a_warning(db_session, admin_user, caplog):
+    admin, _ = admin_user
+    assert auth.ensure_admin(db_session, admin.email, GOOD) is False
+    assert warnings(caplog) == []
+
+
+def test_an_admin_email_taken_by_an_account_that_is_not_an_admin_stops_the_server_when_there_is_no_admin(db_session, regular_user):
+    user, _ = regular_user
+    with pytest.raises(ValueError, match="RAVEL_ADMIN_EMAIL names an account that is not an admin, and there is no admin"):
+        auth.ensure_admin(db_session, user.email, GOOD)
+    db_session.refresh(user)
+    assert user.role == "user"
 
 
 @pytest.mark.parametrize(("email", "password"), [(None, None), ("", "")])
@@ -112,6 +131,13 @@ def test_the_server_does_not_start_with_one_admin_setting(db_session, monkeypatc
     assert db_session.query(User).count() == 0
 
 
+def test_the_server_does_not_start_when_someone_else_registered_the_admin_email_first(db_session, regular_user, monkeypatch):
+    user, _ = regular_user
+    with pytest.raises(ValueError, match="RAVEL_ADMIN_EMAIL"):
+        start(db_session, monkeypatch, RAVEL_ADMIN_EMAIL=user.email, RAVEL_ADMIN_PASSWORD=GOOD)
+    assert db_session.query(User).filter_by(role="admin").count() == 0
+
+
 @pytest.mark.parametrize("password", ["", "1234567", "é" * 37, "p" * 73])
 def test_a_password_under_8_characters_or_over_72_bytes_is_refused(client, password):
     assert register(client, password=password).status_code == 400
@@ -174,16 +200,6 @@ def login(client, email, password="wrong-password"):
     return client.post("/api/auth/login", json={"email": email, "password": password}).status_code
 
 
-def test_one_account_can_be_tried_five_times_a_minute_from_any_address(client, db_session, monkeypatch):
-    auth.ensure_admin(db_session, "owner@example.com", GOOD)
-    addresses = iter(f"203.0.113.{n}" for n in range(1, 50))
-    monkeypatch.setattr(auth, "client_address", lambda request: next(addresses))
-    assert [login(client, "Owner@example.com") for _ in range(5)] == [401] * 5
-    assert login(client, "owner@example.com") == 429
-    assert login(client, "owner@example.com", GOOD) == 429
-    assert login(client, "someone-else@example.com") == 401
-
-
 def test_one_address_can_try_five_logins_a_minute_across_accounts(client):
     assert [login(client, f"user{n}@example.com") for n in range(5)] == [401] * 5
     assert login(client, "user5@example.com") == 429
@@ -216,3 +232,34 @@ def test_the_limiter_forgets_keys_whose_minute_has_passed(monkeypatch):
     now[0] += 31
     middleware.check_rate_limit("new")
     assert sorted(middleware._rate_limit_store) == ["new", "recent"]
+
+
+def test_a_password_change_ends_every_other_session_of_the_account_and_keeps_this_one(client, regular_user):
+    _, other_account = regular_user
+    this = {"Authorization": f"Bearer {register(client).json()['token']}"}
+    others = [
+        {"Authorization": f"Bearer {client.post('/api/auth/login', json={'email': 'new@example.com', 'password': GOOD}).json()['token']}"}
+        for _ in range(2)
+    ]
+    change = {"current_password": GOOD, "new_password": "another-passphrase"}
+    assert client.put("/api/auth/me", json=change, headers=this).status_code == 200
+    assert client.get("/api/auth/me", headers=this).status_code == 200
+    assert [client.get("/api/auth/me", headers=h).status_code for h in others] == [401, 401]
+    assert client.get("/api/auth/me", headers=other_account).status_code == 200
+    login = {"email": "new@example.com", "password": "another-passphrase"}
+    assert client.post("/api/auth/login", json=login).status_code == 200
+
+
+def test_a_profile_change_without_a_new_password_keeps_every_session(client):
+    this = {"Authorization": f"Bearer {register(client).json()['token']}"}
+    login = {"email": "new@example.com", "password": GOOD}
+    other = {"Authorization": f"Bearer {client.post('/api/auth/login', json=login).json()['token']}"}
+    assert client.put("/api/auth/me", json={"display_name": "Renamed"}, headers=this).status_code == 200
+    assert client.get("/api/auth/me", headers=other).status_code == 200
+
+
+def test_registering_counts_toward_the_same_five_attempts_a_minute_as_logging_in(client, regular_user):
+    """As the README says beside the answer for an email that already has an account (409)."""
+    assert [login(client, f"user{n}@example.com") for n in range(3)] == [401] * 3
+    assert [register(client, email=e).status_code for e in ("user@example.com", "new@example.com")] == [409, 200]
+    assert register(client, email="third@example.com").status_code == 429

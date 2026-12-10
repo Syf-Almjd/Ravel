@@ -4,12 +4,14 @@ System-wide visibility and management endpoints.
 All routes require admin role.
 """
 
+import re
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import desc, func
 from sqlalchemy.orm import Session as DBSession
 
+import config
 from database import (
     ApiKey,
     Conversation,
@@ -313,14 +315,68 @@ async def list_all_requests(
 
 # ─── System Settings ─────────────────────────────────────────
 
+# The settings an admin can change, with their defaults; each is enforced where it applies.
 # The model server is not among them: its address is set by the deployment (OLLAMA_BASE_URL)
 DEFAULT_SETTINGS = {
-    "default_model": "gemma3:1b",
-    "registration_enabled": "true",
-    "max_conversations_per_user": "100",
-    "max_memories_per_user": "500",
-    "memory_extraction_enabled": "true",
+    "default_model": config.MODEL_NAME,     # The model a request that names none is sent to
+    "allowed_models": (),                   # The other models a request may name
+    "registration_enabled": True,           # Whether new accounts can register
+    "max_conversations_per_user": 100,
+    "max_memories_per_user": 500,
+    "memory_extraction_enabled": True,      # Whether memories are taken from chats
 }
+MAX_LIMIT = 100_000
+MAX_MODELS = 20
+MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
+
+
+def _model_name(value) -> bool:
+    return isinstance(value, str) and MODEL_NAME.fullmatch(value) is not None
+
+
+def _rule(key: str) -> str:
+    """What a value of this setting has to be."""
+    default = DEFAULT_SETTINGS[key]
+    if isinstance(default, bool):
+        return f"{key} must be true or false"
+    if isinstance(default, int):
+        return f"{key} must be a whole number from 1 to {MAX_LIMIT}"
+    if isinstance(default, tuple):
+        return f"{key} must be a list of at most {MAX_MODELS} model names: letters, digits and . _ : / -"
+    return f"{key} must be a model name: letters, digits and . _ : / -"
+
+
+def _valid(key: str, value) -> bool:
+    default = DEFAULT_SETTINGS[key]
+    if isinstance(default, bool):
+        return type(value) is bool
+    if isinstance(default, int):
+        return type(value) is int and 1 <= value <= MAX_LIMIT
+    if isinstance(default, tuple):
+        return isinstance(value, list) and len(value) <= MAX_MODELS and all(_model_name(name) for name in value)
+    return _model_name(value)
+
+
+def read_setting(db: DBSession, key: str):
+    """A setting's value: the stored one, or the default when none is stored.
+
+    A stored value that is not valid reads as off, as 0, or as the deployment's model, never as more."""
+    row = db.query(SystemSetting).filter_by(key=key).first()
+    if row is None:
+        return DEFAULT_SETTINGS[key]
+    default, text = DEFAULT_SETTINGS[key], row.value or ""
+    if isinstance(default, bool):
+        return text in ("true", "True")  # An earlier version saved a JSON true as "True"
+    if isinstance(default, int):
+        return int(text) if re.fullmatch(r"[0-9]{1,6}", text) and _valid(key, int(text)) else 0
+    if isinstance(default, tuple):
+        return tuple(name for name in text.split(",") if _model_name(name))
+    return text if _valid(key, text) else config.MODEL_NAME
+
+
+def allowed_models(db: DBSession) -> list[str]:
+    """The models a request may name: the default model first, then the others the admin allows."""
+    return list(dict.fromkeys([read_setting(db, "default_model"), *read_setting(db, "allowed_models")]))
 
 
 @router.get("/settings")
@@ -328,12 +384,8 @@ async def get_system_settings(
     user: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
 ):
-    """Get all system settings."""
-    settings = {}
-    for key, default_val in DEFAULT_SETTINGS.items():
-        row = db.query(SystemSetting).filter_by(key=key).first()
-        settings[key] = row.value if row else default_val
-    return settings
+    """Get all system settings, as they are enforced."""
+    return {key: read_setting(db, key) for key in DEFAULT_SETTINGS}
 
 
 @router.put("/settings")
@@ -342,19 +394,26 @@ async def update_system_settings(
     user: User = Depends(require_admin),
     db: DBSession = Depends(get_db),
 ):
-    """Update system settings."""
-    for key, value in body.items():
-        if key not in DEFAULT_SETTINGS:
-            continue  # Ignore unknown keys
+    """Update system settings. An unknown setting or a value that is not valid is refused, and nothing is saved."""
+    unknown = sorted(key for key in body if key not in DEFAULT_SETTINGS)
+    if unknown:
+        raise HTTPException(400, f"Unknown settings: {', '.join(unknown)}")
+    invalid = [_rule(key) for key, value in body.items() if not _valid(key, value)]
+    if invalid:
+        raise HTTPException(400, "; ".join(invalid))
 
+    now = datetime.now(UTC)
+    for key, value in body.items():
+        if isinstance(value, bool):
+            text = "true" if value else "false"
+        else:
+            text = ",".join(value) if isinstance(value, list) else str(value)
         row = db.query(SystemSetting).filter_by(key=key).first()
-        now = datetime.now(UTC)
         if row:
-            row.value = str(value)
+            row.value = text
             row.updated_at = now
         else:
-            row = SystemSetting(key=key, value=str(value), updated_at=now)
-            db.add(row)
+            db.add(SystemSetting(key=key, value=text, updated_at=now))
 
     db.commit()
     return {"message": "Settings updated"}

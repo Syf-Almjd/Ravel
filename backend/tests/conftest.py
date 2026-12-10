@@ -46,6 +46,13 @@ def fresh_rate_limit():
     import middleware
 
     middleware._rate_limit_store.clear()
+    middleware._failed_logins.clear()
+
+
+@pytest.fixture(autouse=True)
+def fresh_health_check():
+    """Each test starts with the model server's status not yet asked."""
+    sys.modules["app"]._health.update(checked=float("-inf"), ok=False)
 
 
 @pytest.fixture
