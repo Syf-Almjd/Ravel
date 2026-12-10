@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 import bcrypt  # For secure password hashing (industry standard)
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
 
 from admin import read_setting
@@ -278,25 +279,14 @@ async def login(body: LoginRequest, request: Request, db: DBSession = Depends(ge
 
 @router.post("/logout")
 async def logout(request: Request, user: User = Depends(require_auth), db: DBSession = Depends(get_db)):
-    """Log out by revoking the JWT token so it can't be used again."""
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.startswith("Bearer "):
-        from middleware import decode_jwt
-        try:
-            payload = decode_jwt(auth_header[7:])  # Decode the JWT (skip "Bearer ")
-            jti = payload.get("jti")  # jti = unique token ID
-            if jti:
-                # Mark this session as revoked in the database
-                session = db.query(SessionModel).filter_by(token_jti=jti).first()
-                if session:
-                    session.revoked = True
-                else:
-                    session = SessionModel(token_jti=jti, user_id=user.id, revoked=True)
-                    db.add(session)
-                db.commit()
-        except Exception:
-            pass  # If decoding fails, just say logout succeeded anyway
-
+    """Log out by revoking this session, so its token can't be used again. Answers 500 when it could not be revoked."""
+    try:
+        revoked = db.query(SessionModel).filter_by(token_jti=request.state.session_jti).update({SessionModel.revoked: True})
+        db.commit()
+    except SQLAlchemyError:
+        revoked = 0  # Nothing was committed; the request's database session is closed, and so rolled back, after it
+    if revoked != 1:
+        raise HTTPException(500, "Logging out failed: the session could not be ended. Try again.")
     return {"message": "Logged out successfully"}
 
 

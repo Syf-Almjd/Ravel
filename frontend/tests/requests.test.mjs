@@ -63,3 +63,12 @@ test('a prompt in the address is put in the input box and never sent by itself',
   assert.ok(/const handleEnterKey = [^]*?handleFormSubmit\(\)[^]*?\n}/.test(script))
   assert.ok(chat.includes('@submit.prevent="handleFormSubmit"'))
 })
+
+test('a logout the server could not complete is reported, and the login is kept unless the user says otherwise', () => {
+  const auth = readFileSync(join(APP, 'composables/useAuth.ts'), 'utf8')
+  const logout = auth.slice(auth.indexOf('const logout'), auth.indexOf('const fetchProfile'))
+  assert.ok(!/finally/.test(logout), 'the login is not forgotten whatever the server answered')
+  assert.ok(/err\.status !== 401\)[^]*?return err\.data\?\.detail/.test(logout), 'the server\'s reason is returned')
+  const sidebar = readFileSync(join(APP, 'components/Sidebar.vue'), 'utf8')
+  assert.ok(/const failure = await logout\(\)[^]*?showConfirm\([^]*?clearAuth\(\)/.test(sidebar), 'the user is asked')
+})

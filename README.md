@@ -176,7 +176,7 @@ Every route under `/api` needs `Authorization: Bearer <jwt_token>`, except `GET 
 | `POST` | `/api/auth/login` | Authenticate user credentials and receive JWT bearer token |
 | `GET` | `/api/auth/me` | Fetch active user profile and role |
 | `PUT` | `/api/auth/me` | Change the display name, or the password (with `current_password`); a new password ends every other session of the account, and the session that made the change stays |
-| `POST` | `/api/auth/logout` | Revoke active session token |
+| `POST` | `/api/auth/logout` | Revoke this session's token; answers 500 when it could not be revoked, and the session then stays valid |
 
 ### Security Gateway & Pipeline
 | Method | Endpoint | Description |
