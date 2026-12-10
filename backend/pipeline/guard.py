@@ -52,11 +52,13 @@ class Guard:
         if ctx.guard_blocked:
             return ctx
 
-        # Only the blocklist and the classifier here: the Sanitizer stage has run.
-        verdict = check(ctx.sanitized_input, policy=replace(server_policy(), sanitizer=False))
+        # Only the blocklist and the classifier here: the Sanitizer stage has run. They read the raw
+        # input, which check() cleans itself, so a word written with invisible characters in place
+        # of spaces is seen both ways, as in the Sanitizer stage.
+        verdict = check(ctx.raw_input, policy=replace(server_policy(), sanitizer=False))
 
         # Tier 1: the keyword blocklist (catches obvious attacks instantly)
-        if any(finding.stage == "blocklist" for finding in verdict.reasons):
+        if any(finding.stage == "blocklist" and finding.blocks for finding in verdict.reasons):
             ctx.guard_safe = False
             ctx.guard_confidence = 0.99  # 99% confident this is unsafe
             ctx.guard_method = "blocklist"
