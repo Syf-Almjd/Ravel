@@ -92,30 +92,32 @@ def decode_jwt(token: str) -> dict:
 
 
 # ─── Rate Limiter ────────────────────────────────────────────
-# Prevents brute force attacks by limiting how many login attempts per IP.
+# Limits how many login attempts are made per client address and per account.
+# The counts live in this process: run one server process, or put a shared limiter in front of several.
 
-_rate_limit_store: dict[str, list[float]] = {}  # IP → list of timestamps
+_rate_limit_store: dict[str, list[float]] = {}  # key (an address or an account) → times of its attempts
 RATE_LIMIT_MAX = 5       # Max 5 attempts per window
 RATE_LIMIT_WINDOW = 60   # Within 60 seconds
+RATE_LIMIT_KEYS = 10_000  # Above this many keys, the ones whose window has passed are dropped
 
-def check_rate_limit(ip: str):
-    """Check if this IP has made too many requests recently. Raises 429 if limit exceeded."""
+def check_rate_limit(key: str):
+    """Count an attempt for this key. Raises 429 once the key has used its attempts for the window."""
     now = time.time()
-    if ip not in _rate_limit_store:
-        _rate_limit_store[ip] = []
+    if len(_rate_limit_store) >= RATE_LIMIT_KEYS:
+        for old in [k for k, times in _rate_limit_store.items() if now - times[-1] >= RATE_LIMIT_WINDOW]:
+            del _rate_limit_store[old]
 
-    # Remove timestamps older than our window (keep only recent attempts)
-    _rate_limit_store[ip] = [t for t in _rate_limit_store[ip] if now - t < RATE_LIMIT_WINDOW]
-
-    # If they've hit the limit, block them
-    if len(_rate_limit_store[ip]) >= RATE_LIMIT_MAX:
+    # Keep only the attempts inside the window
+    recent = [t for t in _rate_limit_store.get(key, ()) if now - t < RATE_LIMIT_WINDOW]
+    if len(recent) >= RATE_LIMIT_MAX:
         raise HTTPException(
             status_code=429,
             detail="Too many authentication attempts. Try again in 60 seconds."
         )
 
     # Record this attempt
-    _rate_limit_store[ip].append(now)
+    recent.append(now)
+    _rate_limit_store[key] = recent
 
 
 # ─── FastAPI Dependencies ────────────────────────────────────

@@ -48,6 +48,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import func
 
+import auth
 import config
 
 # Auth, DB, Admin and Memory Imports
@@ -126,6 +127,14 @@ async def lifespan(app: FastAPI):
             print("  Built-in templates seeded successfully.")
     except Exception as e:
         print("  Error seeding templates:", e)
+    finally:
+        db.close()
+
+    # 3. Make the admin account the deployment names, if it isn't there yet
+    db = database.SessionLocal()
+    try:
+        if auth.ensure_admin(db, os.environ.get("RAVEL_ADMIN_EMAIL"), os.environ.get("RAVEL_ADMIN_PASSWORD")):
+            print("  Admin account created from RAVEL_ADMIN_EMAIL.")
     finally:
         db.close()
 
