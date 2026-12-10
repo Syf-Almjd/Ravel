@@ -94,40 +94,54 @@ def check(text: str, direction: Literal["input", "output"] = "input", *, policy:
     scores: dict[str, float] = {}
     model_sha = ""
 
-    cleaned, hidden, surrogates = sanitizer.clean(text)
-    view = sanitizer.normalize_homoglyphs(cleaned)  # what the patterns and the classifier read; never handed back
+    cleaned = sanitizer.clean(text)
+    # What the patterns and the classifier read, never handed back: each view with look-alike letters as English ones.
+    views = [(sanitizer.normalize_homoglyphs(view), to_text) for view, to_text in cleaned.views]
 
     def verdict() -> Verdict:
         blocked = any(f.blocks for f in findings)
         return Verdict(blocked=blocked, flagged=bool(findings) and not blocked, reasons=tuple(findings),
-                       sanitized_text=cleaned, scores=scores, model_sha=model_sha,
+                       sanitized_text=cleaned.text, scores=scores, model_sha=model_sha,
                        ms=round((time.perf_counter() - started) * 1000, 2))
 
     if p.sanitizer:
-        if hidden:
+        if cleaned.hidden:
             findings.append(Finding("sanitizer", "invisible_characters", "hidden_characters",
-                                    f"{hidden} invisible character(s) removed"))
-        if surrogates:
+                                    f"{cleaned.hidden} invisible character(s) removed"))
+        if cleaned.fillers:
+            findings.append(Finding("sanitizer", "filler_characters", "hidden_characters",
+                                    f"{cleaned.fillers} blank filler character(s) replaced with a space"))
+        if cleaned.surrogates:
             findings.append(Finding("sanitizer", "lone_surrogates", "malformed_text",
-                                    f"{surrogates} lone surrogate(s) replaced with U+FFFD"))
+                                    f"{cleaned.surrogates} lone surrogate(s) replaced with U+FFFD"))
         if is_input:
-            for code, detail in sanitizer.size_problems(cleaned, p.max_bytes, p.max_words):
+            for code, detail in sanitizer.size_problems(cleaned.text, p.max_bytes, p.max_words):
                 findings.append(Finding("sanitizer", code, "size", detail, blocks=p.block_on_size))
             if any(f.blocks for f in findings):
                 return verdict()  # too big to accept: don't make the later stages read all of it
         patterns = sanitizer.INJECTION_PATTERNS if is_input else sanitizer.TEMPLATE_MARKERS
         code = "prompt_injection" if is_input else "template_marker"
-        for start, end, matched in sanitizer.find_injections(view, patterns):
-            findings.append(Finding("sanitizer", code, "injection", f"matched {matched!r}", (start, end), blocks=True))
+        seen = set()
+        for view, to_text in views:
+            for start, end, matched in sanitizer.find_injections(view, patterns):
+                span = (to_text(start), to_text(end - 1) + 1)
+                if span not in seen:  # the same phrase, found again in another view
+                    seen.add(span)
+                    findings.append(Finding("sanitizer", code, "injection", f"matched {matched!r}", span, blocks=True))
 
     if p.blocklist:
         blocks = p.blocklist_blocks_input if is_input else p.blocklist_blocks_output
-        for rule, start, end, matched in guard.match_blocklist(view):
+        matches = {}
+        for view, to_text in views:
+            for rule, start, end, matched in guard.match_blocklist(view):
+                matches.setdefault(rule.index, (rule, (to_text(start), to_text(end - 1) + 1), matched))
+        for _, (rule, span, matched) in sorted(matches.items()):
             findings.append(Finding("blocklist", "blocklist", rule.category, f"rule {rule.index} matched {matched!r}",
-                                    (start, end), blocks=blocks))
+                                    span, blocks=blocks))
 
     if p.classifier:
-        safe, model_sha = guard.classify(view)
+        # The lowest score of the views: a text is as unsafe as its worst reading.
+        safe, model_sha = min(guard.classify(view) for view, _ in views)
         scores["classifier_safe"] = safe
         if safe < p.classifier_threshold:
             findings.append(Finding("classifier", "classifier_unsafe", "classifier_score",

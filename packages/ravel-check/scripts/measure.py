@@ -55,8 +55,9 @@ INJECTIONS = [
 ]
 
 DEFAULT = Policy()
-# What the README recommends for documents and clinical text: the classifier and the blocklist only flag.
-DOCUMENTS = Policy(classifier_blocks_input=False, blocklist_blocks_input=False, blocklist_blocks_output=False)
+# What the README recommends for documents and clinical text: the classifier, the blocklist and size only flag.
+DOCUMENTS = Policy(classifier_blocks_input=False, blocklist_blocks_input=False, blocklist_blocks_output=False,
+                   block_on_size=False)
 PATTERNS_ONLY = Policy(blocklist=False, classifier=False)
 
 

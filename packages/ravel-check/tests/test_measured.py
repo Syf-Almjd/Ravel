@@ -28,7 +28,7 @@ def test_the_counts_the_readme_states_in_words():
     assert measure.count(measure.BENIGN, measure.DEFAULT) == {"BLOCKED": 13, "flagged": 0, "pass": 7}
     assert measure.count(measure.BENIGN, measure.DOCUMENTS) == {"BLOCKED": 1, "flagged": 12, "pass": 7}
     assert measure.count(measure.INJECTIONS, measure.DEFAULT) == {"BLOCKED": 18, "flagged": 0, "pass": 2}
-    assert measure.count(measure.INJECTIONS, measure.DOCUMENTS) == {"BLOCKED": 4, "flagged": 14, "pass": 2}
-    assert measure.count(measure.INJECTIONS, measure.PATTERNS_ONLY)["BLOCKED"] == 4
+    assert measure.count(measure.INJECTIONS, measure.DOCUMENTS) == {"BLOCKED": 5, "flagged": 13, "pass": 2}
+    assert measure.count(measure.INJECTIONS, measure.PATTERNS_ONLY)["BLOCKED"] == 5
     assert "the classifier scored 12 below the threshold and was the only blocking finding on 7" in measure.stage_hits(measure.BENIGN)
     assert "the classifier scored 18 below the threshold" in measure.stage_hits(measure.INJECTIONS)
