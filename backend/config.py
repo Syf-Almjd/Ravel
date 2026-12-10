@@ -68,8 +68,9 @@ TELEMETRY_ENABLED = True  # Set to False to disable all tracking
 
 # ─── Server ──────────────────────────────────────────────────
 # Where the FastAPI server listens and where to find the frontend files.
-HOST = "0.0.0.0"          # 0.0.0.0 means "listen on all network interfaces"
-PORT = 8000                # The port the API runs on
+# `python app.py` listens on this machine only. Set HOST=0.0.0.0 to listen on every network interface.
+HOST = os.environ.get("HOST", "127.0.0.1")
+PORT = int(os.environ.get("PORT", "8000"))  # The port the API runs on
 FRONTEND_DIR = "../frontend"  # Path to the Nuxt frontend (for serving static files)
 
 
