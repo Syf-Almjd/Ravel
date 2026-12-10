@@ -183,13 +183,15 @@ def test_a_value_that_is_not_valid_is_refused_and_nothing_is_saved(client, admin
 @pytest.mark.parametrize(
     ("key", "stored", "read"),
     [("registration_enabled", "false", False), ("registration_enabled", "yes", False),
-     ("registration_enabled", "True", False), ("memory_extraction_enabled", "", False),
+     ("registration_enabled", "True", True), ("registration_enabled", "False", False),
+     ("memory_extraction_enabled", "True", True), ("memory_extraction_enabled", "TRUE", False),
+     ("memory_extraction_enabled", "", False),
      ("max_memories_per_user", "42", 42), ("max_memories_per_user", "abc", 0), ("max_memories_per_user", "", 0),
      ("max_memories_per_user", "9999999", 0), ("max_memories_per_user", "²", 0),
      ("max_conversations_per_user", "0", 0), ("default_model", "llama3.2:1b", "llama3.2:1b"),
      ("default_model", "bad model!", config.MODEL_NAME)],
 )
-def test_a_stored_value_that_is_not_valid_reads_as_off_or_zero(db_session, key, stored, read):
+def test_a_stored_value_reads_as_it_was_saved_and_one_that_is_not_valid_as_off_or_zero(db_session, key, stored, read):
     db_session.add(database.SystemSetting(key=key, value=stored))
     db_session.commit()
     assert admin.read_setting(db_session, key) == read

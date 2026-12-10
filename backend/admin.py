@@ -366,7 +366,7 @@ def read_setting(db: DBSession, key: str):
         return DEFAULT_SETTINGS[key]
     default, text = DEFAULT_SETTINGS[key], row.value or ""
     if isinstance(default, bool):
-        return text == "true"
+        return text in ("true", "True")  # An earlier version saved a JSON true as "True"
     if isinstance(default, int):
         return int(text) if re.fullmatch(r"[0-9]{1,6}", text) and _valid(key, int(text)) else 0
     if isinstance(default, tuple):
