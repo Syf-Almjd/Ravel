@@ -56,7 +56,7 @@ import config
 import database
 import memory as memory_sys
 import policy_engine
-from admin import read_setting
+from admin import allowed_models, read_setting
 from admin import router as admin_router
 from auth import router as auth_router
 from middleware import limit_model_requests, require_admin, require_auth
@@ -264,8 +264,14 @@ def visible_to(user: database.User, entries: list[tuple[str, dict]]) -> list[dic
 
 
 def model_for(req_model: str | None, db: database.ScopedSession) -> str:
-    """The model a request is sent to: the one it names, or the admin's default model."""
-    return req_model or read_setting(db, "default_model")
+    """The model a request is sent to: the admin's default model when it names none, or the one it names,
+    which has to be one the admin allows. Raises 400 for any other."""
+    allowed = allowed_models(db)
+    if not req_model:
+        return allowed[0]
+    if req_model not in allowed:
+        raise HTTPException(400, f"model_name must be one of: {', '.join(allowed)}")
+    return req_model
 
 
 def check_conversation_room(db: database.ScopedSession, user: database.User):
@@ -428,6 +434,7 @@ async def process_chat(
             status_code=400,
             content={"error": "Conversation ID is required"},
         )
+    model = model_for(req.model_name, db)  # Checked before anything is saved
 
     conv = db.query(database.Conversation).filter_by(id=conversation_id).first()
     if conv and conv.user_id != user.id:
@@ -488,7 +495,7 @@ async def process_chat(
         "enable_ease": req.enable_ease,
         "enable_drag": req.enable_drag,
         "enable_dola": req.enable_dola,
-        "model_name": model_for(req.model_name, db),
+        "model_name": model,
         "system_prompt": system_prompt,
         "formatted_memories": formatted_memories
     }
@@ -903,6 +910,13 @@ async def get_conversation_messages(conv_id: str, user = Depends(require_auth), 
             "timestamp": m.created_at.isoformat() if m.created_at else ""
         })
     return result
+
+
+@app.get("/api/models")
+async def list_models(user=Depends(require_auth), db=Depends(database.get_db)):
+    """The models a request may name, the default model first. A request that names none goes to the default."""
+    allowed = allowed_models(db)
+    return {"default": allowed[0], "allowed": allowed}
 
 
 @app.get("/api/health")

@@ -169,7 +169,7 @@ import { useRoute } from 'vue-router'
 const route = useRoute()
 const config = useRuntimeConfig()
 const { authHeaders } = useAuth()
-const { sortedConversations, togglePinConversation } = useStore()
+const { sortedConversations, togglePinConversation, chosenModel } = useStore()
 
 const activeId = computed(() => route.params.id)
 const activeConv = computed(() => sortedConversations.value.find(c => c.id === activeId.value))
@@ -277,10 +277,6 @@ const handleFormSubmit = async () => {
   scrollToBottom()
 
   try {
-    const settings = localStorage.getItem('ravel_settings')
-    const parsedSettings = settings ? JSON.parse(settings) : {}
-    const modelName = parsedSettings.selectedModel || 'gemma3:1b'
-
     const postBody = {
       prompt: text,
       conversation_id: activeId.value,
@@ -289,7 +285,7 @@ const handleFormSubmit = async () => {
       enable_ease: sharedConfig.value.raw_mode ? false : sharedConfig.value.enable_ease,
       enable_drag: sharedConfig.value.raw_mode ? false : sharedConfig.value.enable_drag,
       enable_dola: sharedConfig.value.raw_mode ? false : sharedConfig.value.enable_dola,
-      model_name: modelName
+      model_name: chosenModel() // null: the server's default model
     }
 
     const response = await $fetch(`${config.public.apiBase}/api/chat`, {

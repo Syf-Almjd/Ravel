@@ -2,7 +2,7 @@ import { ref, computed } from 'vue'
 
 const DEFAULT_SETTINGS = {
   theme: 'white',
-  selectedModel: 'gemma3:1b'
+  selectedModel: '' // none chosen: the server's default model
 }
 
 export const useStore = () => {
@@ -10,6 +10,8 @@ export const useStore = () => {
   const conversations = useState<any[]>('conversations', () => [])
   const apiKeys = useState<any[]>('api_keys', () => [])
   const templates = useState<any[]>('templates', () => [])
+  // The models the server lets this account choose, its default first (GET /api/models)
+  const models = useState<{ default: string, allowed: string[] }>('models', () => ({ default: '', allowed: [] }))
   const config = useRuntimeConfig()
   const { authHeaders } = useAuth()
 
@@ -68,6 +70,17 @@ export const useStore = () => {
       localStorage.setItem('ravel_api_keys', JSON.stringify(apiKeys.value))
     }
   }
+
+  const fetchModels = async () => {
+    try {
+      models.value = await $fetch<any>(`${config.public.apiBase}/api/models`, { headers: authHeaders() })
+    } catch (err) {
+      console.warn('Failed to load the models:', err)
+    }
+  }
+
+  // The model to name in a request: the one chosen here if the server allows it, otherwise none (the server's default)
+  const chosenModel = () => models.value.allowed.includes(settings.value.selectedModel) ? settings.value.selectedModel : null
 
   // Templates
   const fetchTemplates = async () => {
@@ -198,6 +211,9 @@ export const useStore = () => {
     conversations,
     apiKeys,
     templates,
+    models,
+    fetchModels,
+    chosenModel,
     updateSettings,
     fetchApiKeys,
     createApiKey,
