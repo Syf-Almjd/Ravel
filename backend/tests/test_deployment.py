@@ -1,0 +1,78 @@
+"""
+How the server is run and packaged: what it listens on, and what goes into the image.
+"""
+
+import importlib
+import os
+import sys
+
+import pytest
+import yaml
+
+import config
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+def test_run_directly_the_server_listens_on_this_machine_only_and_does_not_reload(monkeypatch):
+    import uvicorn
+
+    calls = []
+    monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
+    sys.modules["app"].run()
+    assert calls == [(("app:app",), {"host": "127.0.0.1", "port": 8000})]
+
+
+def test_the_address_and_port_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv("HOST", "0.0.0.0")
+    monkeypatch.setenv("PORT", "9000")
+    try:
+        reloaded = importlib.reload(config)
+        assert (reloaded.HOST, reloaded.PORT) == ("0.0.0.0", 9000)
+    finally:
+        monkeypatch.delenv("HOST")
+        monkeypatch.delenv("PORT")
+        importlib.reload(config)
+    assert (config.HOST, config.PORT) == ("127.0.0.1", 8000)
+
+
+def ignored():
+    with open(os.path.join(ROOT, ".dockerignore")) as f:
+        return {line.strip() for line in f if line.strip() and not line.startswith("#")}
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "backend/data/.secret_key",
+        "backend/data/*.db",
+        "backend/data/*.sqlite3",
+        "backend/data/chroma_db",
+        "**/.env*",
+        ".git",
+    ],
+)
+def test_local_secrets_and_data_stay_out_of_the_image(pattern):
+    assert pattern in ignored()
+
+
+def test_the_files_the_image_needs_are_not_ignored():
+    patterns = ignored()
+    assert not any(p in patterns for p in ("backend", "backend/data", "backend/data/*", "frontend", "packages"))
+
+
+def compose():
+    with open(os.path.join(ROOT, "docker-compose.yml")) as f:
+        return yaml.safe_load(f)["services"]
+
+
+def test_the_model_server_is_a_pinned_release_reachable_only_by_the_app():
+    ollama = compose()["ollama"]
+    name, _, tag = ollama["image"].partition(":")
+    assert name == "ollama/ollama"
+    assert tag and tag != "latest" and all(part.isdigit() for part in tag.split("."))
+    assert "ports" not in ollama
+
+
+def test_the_app_is_published_on_this_machine_only():
+    assert compose()["ravel"]["ports"] == ["127.0.0.1:8000:8000"]

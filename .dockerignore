@@ -1,0 +1,22 @@
+# What a local checkout holds that must not be copied into the image.
+
+# Secrets and runtime data: the image starts with none, and the data volume holds what the server writes
+backend/data/.secret_key
+backend/data/*.db
+backend/data/*.sqlite3
+backend/data/chroma_db
+**/.env*
+**/*.secret
+
+# Version control, caches, local environments and build output
+.git
+.github
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.venv
+**/venv
+**/node_modules
+frontend/.nuxt
+frontend/.output

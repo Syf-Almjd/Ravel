@@ -1094,12 +1094,12 @@ async def serve_nuxt_spa(fallback_path: str):
 
 # ─── Run ─────────────────────────────────────────────────────
 
-if __name__ == "__main__":
+def run():
+    """Serve on the configured address, without the code reloader (use `uvicorn app:app --reload` to develop)."""
     import uvicorn
 
-    uvicorn.run(
-        "app:app",
-        host=config.HOST,
-        port=config.PORT,
-        reload=True,
-    )
+    uvicorn.run("app:app", host=config.HOST, port=config.PORT)
+
+
+if __name__ == "__main__":
+    run()
