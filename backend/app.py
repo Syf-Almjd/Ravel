@@ -20,7 +20,7 @@ Architecture:
   └──────────────────────────────────────────────────────┘
 
 Key API Endpoints:
-  POST /api/query     — Run a query through the full pipeline (public)
+  POST /api/query     — Run a query through the full pipeline
   POST /api/chat      — Authenticated chat with memories & templates
   GET  /api/templates — List agent persona templates
   GET  /api/memories  — List user memories
@@ -56,7 +56,7 @@ import memory as memory_sys
 import policy_engine
 from admin import router as admin_router
 from auth import router as auth_router
-from middleware import require_auth
+from middleware import require_admin, require_auth
 from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
 from pipeline.ease import EASERouter
@@ -86,9 +86,9 @@ pipeline.add("dola", DoLaDecoder())
 pipeline.add("ris", RISScorer())
 
 
-# In-memory metrics storage for telemetry and request history
-telemetry_data = []
-request_history = []
+# In-memory telemetry and request history, each entry kept with the id of the user it belongs to
+telemetry_data: list[tuple[str, dict]] = []
+request_history: list[tuple[str, dict]] = []
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -219,16 +219,18 @@ class BenchmarkRequest(BaseModel):
 
 # ─── API Routes ──────────────────────────────────────────────
 
-def append_to_history(req_prompt: str, res_text: str, metrics: dict, token_stats: list | None = None):
+def append_to_history(
+    user_id: str, req_prompt: str, res_text: str, metrics: dict, token_stats: list | None = None
+):
     """Helper to keep telemetry and request history logs updated."""
-    telemetry_data.append(metrics)
-    request_history.append({
+    telemetry_data.append((user_id, metrics))
+    request_history.append((user_id, {
         "timestamp": time.time() * 1000,
         "prompt": req_prompt,
         "response": res_text,
         "metrics": metrics,
         "token_stats": token_stats or []
-    })
+    }))
 
     if len(telemetry_data) > 500:
         telemetry_data.pop(0)
@@ -236,8 +238,13 @@ def append_to_history(req_prompt: str, res_text: str, metrics: dict, token_stats
         request_history.pop(0)
 
 
+def visible_to(user: database.User, entries: list[tuple[str, dict]]) -> list[dict]:
+    """A user's own entries; every entry for an admin."""
+    return [entry for owner, entry in entries if user.role == "admin" or owner == user.id]
+
+
 @app.post("/api/query")
-async def process_query(req: QueryRequest):
+async def process_query(req: QueryRequest, user: database.User = Depends(require_auth)):
     """
     Main inference endpoint.
     Runs the query through the full 6-step safety pipeline.
@@ -279,15 +286,15 @@ async def process_query(req: QueryRequest):
         "applied_cot": res["route"] == "COT",
         "blocked": res["blocked"]
     }
-    append_to_history(req.query, res["response"], metrics)
+    append_to_history(user.id, req.query, res["response"], metrics)
 
     return res
 
 
 @app.post("/api/query/raw")
-async def process_query_raw(req: QueryRequest):
+async def process_query_raw(req: QueryRequest, user: database.User = Depends(require_admin)):
     """
-    Unprotected inference — bypasses all safety layers.
+    Inference without the safety layers, for admins.
     Used for benchmarking to compare protected vs unprotected.
     """
     from pipeline import PipelineContext
@@ -319,7 +326,7 @@ async def process_query_raw(req: QueryRequest):
         "applied_cot": False,
         "blocked": False
     }
-    append_to_history(req.query, res["response"], metrics)
+    append_to_history(user.id, req.query, res["response"], metrics)
 
     return res
 
@@ -527,7 +534,7 @@ async def process_chat(
 
     db.commit()
 
-    append_to_history(req.prompt, res["response"], metrics, token_stats)
+    append_to_history(user.id, req.prompt, res["response"], metrics, token_stats)
 
     # Trigger background memory extraction if enabled
     if not res["blocked"] and config.MEMORY_EXTRACTION_ENABLED:
@@ -847,25 +854,25 @@ async def health_check(ollama_endpoint: str | None = None):
 
 
 @app.get("/api/telemetry")
-async def get_telemetry():
-    """Telemetry data list endpoint."""
-    return telemetry_data
+async def get_telemetry(user: database.User = Depends(require_auth)):
+    """Telemetry of the caller's own requests; of every request for an admin."""
+    return visible_to(user, telemetry_data)
 
 
 @app.get("/api/requests/history")
-async def get_requests_history():
-    """Transaction logs history endpoint."""
-    return request_history
+async def get_requests_history(user: database.User = Depends(require_auth)):
+    """The caller's own requests; every request for an admin."""
+    return visible_to(user, request_history)
 
 
 @app.get("/api/metrics")
-async def get_metrics():
+async def get_metrics(user: database.User = Depends(require_auth)):
     """Dashboard metrics endpoint."""
     return get_dashboard_stats()
 
 
 @app.get("/api/metrics/prometheus")
-async def prometheus_metrics():
+async def prometheus_metrics(user: database.User = Depends(require_admin)):
     """Raw Prometheus metrics endpoint."""
     return Response(
         content=get_prometheus_metrics(),
@@ -874,7 +881,7 @@ async def prometheus_metrics():
 
 
 @app.post("/api/benchmark")
-async def run_benchmark(req: BenchmarkRequest):
+async def run_benchmark(req: BenchmarkRequest, user: database.User = Depends(require_admin)):
     """
     Run benchmark suite against the pipeline.
     Compares protected vs unprotected SLM performance.
@@ -962,18 +969,9 @@ async def run_benchmark(req: BenchmarkRequest):
 
 
 @app.post("/api/reset")
-async def reset_telemetry_history():
-    """Reset telemetry history and requests history logs."""
-    global telemetry_data, request_history
-    telemetry_data = []
-    request_history = []
-    reset_stats()
-    return {"status": "success"}
-
-
 @app.post("/api/reset-metrics")
-async def reset_metrics():
-    """Reset all telemetry counters and in-memory lists."""
+async def reset_metrics(user: database.User = Depends(require_admin)):
+    """Reset all telemetry counters and in-memory lists. For admins."""
     global telemetry_data, request_history
     telemetry_data = []
     request_history = []
@@ -987,7 +985,7 @@ class PolicySaveRequest(BaseModel):
     yaml: str
 
 @app.get("/api/policy")
-async def get_policy():
+async def get_policy(user: database.User = Depends(require_admin)):
     """Retrieve raw active YAML policy."""
     try:
         yaml_content = policy_engine.load_policy_yaml()
@@ -996,7 +994,7 @@ async def get_policy():
         return JSONResponse(status_code=500, content={"error": str(e)})
 
 @app.post("/api/policy")
-async def update_policy(req: PolicySaveRequest):
+async def update_policy(req: PolicySaveRequest, user: database.User = Depends(require_admin)):
     """Save and apply new YAML policy."""
     try:
         policy_engine.save_policy_yaml(req.yaml)
