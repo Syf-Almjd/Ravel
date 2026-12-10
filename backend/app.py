@@ -46,7 +46,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 
 import auth
@@ -218,12 +218,12 @@ class MemoryCreateRequest(BaseModel):
     memory_type: str  # one of memory_sys.MEMORY_TYPES
     content: str
     template_id: str | None = None
-    importance: float = 0.5
+    importance: float = Field(0.5, ge=0, le=1)
 
 
 class MemoryUpdateRequest(BaseModel):
     content: str | None = None
-    importance: float | None = None
+    importance: float | None = Field(None, ge=0, le=1)
 
 
 class ConversationCreateRequest(BaseModel):
@@ -742,7 +742,10 @@ async def import_memories(request: Request, user = Depends(require_auth), db = D
     except UnicodeDecodeError:
         raise HTTPException(400, "The file has to be UTF-8 text") from None
 
-    count = memory_sys.import_memories_markdown(db, user.id, md_content, room=memory_room(db, user.id)[1])
+    try:
+        count = memory_sys.import_memories_markdown(db, user.id, md_content, room=memory_room(db, user.id)[1])
+    except memory_sys.MalformedImport as e:
+        raise HTTPException(400, str(e)) from None
     return {"message": f"Successfully imported {count} memories"}
 
 @app.get("/api/memories")

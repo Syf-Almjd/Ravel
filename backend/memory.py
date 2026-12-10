@@ -337,6 +337,14 @@ def export_memories_markdown(db: DBSession, user_id: str, user_email: str = "") 
     return "\n".join(lines)
 
 
+class MalformedImport(ValueError):
+    """An import file line that can't be read. Nothing from the file is saved."""
+
+
+IMPORTANCE = re.compile(r"\s*\[importance:([^\]]*)\]")
+IMPORTANCE_VALUE = re.compile(r"\s*([0-9]+(\.[0-9]+)?|\.[0-9]+)\s*")
+
+
 def import_memories_markdown(
     db: DBSession,
     user_id: str,
@@ -349,9 +357,11 @@ def import_memories_markdown(
     Parses the ### section headers to determine memory type,
     then imports each - bullet point as a memory, and no more than `room` of them.
     A line that is over the length limit, or that a prompt would be blocked for, is skipped.
+    Raises MalformedImport, saving nothing, if a line's [importance: ...] is not a number from 0 to 1.
     Returns the count of successfully imported memories."""
     imported = 0
     current_type = None
+    entries = []
 
     # Map section headers to memory types
     type_map = {
@@ -363,7 +373,7 @@ def import_memories_markdown(
         "context": "context",
     }
 
-    for line in md_content.split("\n"):
+    for number, line in enumerate(md_content.split("\n"), start=1):
         line = line.strip()
 
         # Detect section headers (### Facts, ### Preferences, etc.)
@@ -373,17 +383,24 @@ def import_memories_markdown(
             continue
 
         # Parse bullet points as memories
-        if current_type and line.startswith("- ") and imported < room:
+        if current_type and line.startswith("- "):
             content = line[2:].strip()
             # Extract importance annotation if present
             importance = 0.5
-            imp_match = re.search(r'\[importance:\s*([\d.]+)\]', content)
+            imp_match = IMPORTANCE.search(content)
             if imp_match:
-                importance = float(imp_match.group(1))
-                content = re.sub(r'\s*\[importance:\s*[\d.]+\]', '', content).strip()
+                value = IMPORTANCE_VALUE.fullmatch(imp_match.group(1))
+                if not value or float(value.group(1)) > 1:
+                    raise MalformedImport(
+                        f"Line {number}: the importance has to be a number from 0 to 1, as in [importance: 0.8]"
+                    )
+                importance = float(value.group(1))
+                content = (content[:imp_match.start()] + content[imp_match.end():]).strip()
+            entries.append((current_type, content, importance))
 
-            if content and storable(content):
-                save_memory(db, user_id, current_type, content, importance=importance)
-                imported += 1
+    for memory_type, content, importance in entries:
+        if imported < room and content and storable(content):
+            save_memory(db, user_id, memory_type, content, importance=importance)
+            imported += 1
 
     return imported
