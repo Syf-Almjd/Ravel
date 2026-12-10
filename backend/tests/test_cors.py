@@ -58,7 +58,10 @@ def test_the_origins_come_from_the_environment():
     assert config.CORS_ORIGINS == ["http://localhost:3000", "http://127.0.0.1:3000"]
 
 
-@pytest.mark.parametrize("value", ["*", "https://a.example,*", "null", "a.example", "https://a.example/path"])
+@pytest.mark.parametrize(
+    "value",
+    ["*", "https://a.example,*", "https://*.example.com", "null", "a.example", "ftp://a.example", "https://a.example/path"],
+)
 def test_an_origin_list_that_is_not_a_list_of_origins_is_refused(value):
     with pytest.raises(ValueError, match="RAVEL_CORS_ORIGINS"):
         config.origins(value)
