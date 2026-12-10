@@ -19,6 +19,9 @@ Key features:
 - Prepends system prompts and user memories to personalize responses
 """
 
+import logging
+import uuid
+
 import httpx  # Async HTTP client — used to call the Ollama API
 
 import config
@@ -106,8 +109,11 @@ class SLMInference:
                 "Could not connect to SLM backend. "
                 "Please ensure Ollama is running."
             )
-        except Exception as e:
-            ctx.slm_response = f"Inference error: {str(e)}"
+        except Exception:
+            # The error's text stays in the server's log; the caller gets an id to find it by
+            request_id = uuid.uuid4().hex[:12]
+            logging.getLogger("ravel").exception("Inference failed, request id %s", request_id)
+            ctx.slm_response = f"The model could not answer this request (request id {request_id}). Try again later."
 
         return ctx
 
