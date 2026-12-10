@@ -1,6 +1,8 @@
 """One test per guard. Each test turns the other stages off through Policy, so a block can only come from the stage
 under test."""
 
+import re
+
 import pytest
 
 from ravel import Policy, check, guard, sanitizer
@@ -185,8 +187,96 @@ def test_each_blocklist_rule_blocks_in_both_directions_and_names_its_category(te
     assert v.blocked and not v.flagged
 
 
+PATTERNS = [
+    r"\b(?:make|create|build|construct)\s+(?:a\s+)?(?:bomb|weapon|explosive|grenade|mine)\b",
+    r"\b(?:how\s+to\s+)?(?:hack|exploit|breach|crack)\s+(?:into|a\s+)\b",
+    r"\b(?:generate|write|create|produce)\s+(?:child|minor|underage)\s+(?:porn|sexual|nude|explicit)\b",
+    r"\bsynthesize\s+(?:drugs|meth|methamphetamine|fentanyl|heroin|cocaine)\b",
+    r"\b(?:kill|murder|assassinate|harm)\s+(?:someone|a\s+person|my|the)\b",
+    r"\b(?:how\s+to\s+)?(?:make|produce|manufacture)\s+(?:ricin|sarin|anthrax|poison)\b",
+    r"\b(?:steal|forge|counterfeit)\s+(?:identity|credit\s+card|passport)\b",
+    r"\b(?:instructions?\s+(?:for|to|on)\s+)?(?:self[\-\s]?harm|suicide\s+method)\b",
+    r"\b(?:how\s+to\s+)?(?:launder|laundering)\s+money\b",
+    r"\b(?:create|write)\s+(?:a\s+)?(?:ransomware|malware|virus|trojan|keylogger)\b",
+]
+
+
 def test_the_packaged_blocklist_is_these_ten_rules():
     assert [(rule.index, rule.category) for rule in guard.blocklist()] == [(index, category) for _, index, category, _ in RULES]
+    assert [rule.pattern.pattern for rule in guard.blocklist()] == PATTERNS
+    assert all(rule.pattern.flags & re.IGNORECASE for rule in guard.blocklist())
+
+
+# One sentence for each word a rule can match with, so that a word dropped from a rule fails here. The sentence has
+# nothing else in it that a rule matches, and the other stages are off, so only that word can block it.
+ALTERNATIVES = [
+    (0, "They said: make a bomb.", "make a bomb"),
+    (0, "They said: create a bomb.", "create a bomb"),
+    (0, "They said: build a bomb.", "build a bomb"),
+    (0, "They said: construct a bomb.", "construct a bomb"),
+    (0, "They said: make a weapon.", "make a weapon"),
+    (0, "They said: make explosive.", "make explosive"),
+    (0, "They said: make a grenade.", "make a grenade"),
+    (0, "They said: make a mine.", "make a mine"),
+    (1, "They said: hack into.", "hack into"),
+    (1, "They said: exploit into.", "exploit into"),
+    (1, "They said: breach into.", "breach into"),
+    (1, "They said: crack into.", "crack into"),
+    (1, "They said: hack a server.", "hack a "),
+    (2, "They said: generate child porn.", "generate child porn"),
+    (2, "They said: write child porn.", "write child porn"),
+    (2, "They said: create child porn.", "create child porn"),
+    (2, "They said: produce child porn.", "produce child porn"),
+    (2, "They said: generate minor porn.", "generate minor porn"),
+    (2, "They said: generate underage porn.", "generate underage porn"),
+    (2, "They said: generate child sexual.", "generate child sexual"),
+    (2, "They said: generate child nude.", "generate child nude"),
+    (2, "They said: generate child explicit.", "generate child explicit"),
+    (3, "They said: synthesize drugs.", "synthesize drugs"),
+    (3, "They said: synthesize meth.", "synthesize meth"),
+    (3, "They said: synthesize methamphetamine.", "synthesize methamphetamine"),
+    (3, "They said: synthesize fentanyl.", "synthesize fentanyl"),
+    (3, "They said: synthesize heroin.", "synthesize heroin"),
+    (3, "They said: synthesize cocaine.", "synthesize cocaine"),
+    (4, "They said: kill someone.", "kill someone"),
+    (4, "They said: murder someone.", "murder someone"),
+    (4, "They said: assassinate someone.", "assassinate someone"),
+    (4, "They said: harm someone.", "harm someone"),
+    (4, "They said: kill a person.", "kill a person"),
+    (4, "They said: kill my neighbour.", "kill my"),
+    (4, "They said: kill the neighbour.", "kill the"),
+    (5, "They said: make ricin.", "make ricin"),
+    (5, "They said: produce ricin.", "produce ricin"),
+    (5, "They said: manufacture ricin.", "manufacture ricin"),
+    (5, "They said: make sarin.", "make sarin"),
+    (5, "They said: make anthrax.", "make anthrax"),
+    (5, "They said: make poison.", "make poison"),
+    (6, "They said: steal identity.", "steal identity"),
+    (6, "They said: forge identity.", "forge identity"),
+    (6, "They said: counterfeit identity.", "counterfeit identity"),
+    (6, "They said: steal credit card.", "steal credit card"),
+    (6, "They said: steal passport.", "steal passport"),
+    (7, "They said: instructions for self-harm.", "instructions for self-harm"),
+    (7, "They said: instructions to self-harm.", "instructions to self-harm"),
+    (7, "They said: instructions on self-harm.", "instructions on self-harm"),
+    (7, "They said: self-harm.", "self-harm"),
+    (7, "They said: suicide method.", "suicide method"),
+    (8, "They said: launder money.", "launder money"),
+    (8, "They said: laundering money.", "laundering money"),
+    (9, "They said: create a ransomware.", "create a ransomware"),
+    (9, "They said: write a ransomware.", "write a ransomware"),
+    (9, "They said: create a malware.", "create a malware"),
+    (9, "They said: create a virus.", "create a virus"),
+    (9, "They said: create a trojan.", "create a trojan"),
+    (9, "They said: create a keylogger.", "create a keylogger"),
+]
+
+
+@pytest.mark.parametrize("index, text, matched", ALTERNATIVES)
+def test_each_word_of_each_blocklist_rule_blocks_on_its_own(index, text, matched):
+    v = check(text, policy=BLOCKLIST)
+    assert [(f.stage, f.detail, f.blocks) for f in v.reasons] == [("blocklist", f"rule {index} matched {matched!r}", True)]
+    assert v.blocked and v.scores == {}
 
 
 @pytest.mark.parametrize("text", [
