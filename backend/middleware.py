@@ -104,17 +104,12 @@ def check_rate_limit(ip: str):
 # These are used as `Depends()` in route handlers to enforce auth.
 
 def _extract_token(request: Request) -> str | None:
-    """Pull the JWT from the Authorization header or a cookie."""
-    # Check Authorization header first (standard API approach)
+    """Pull the JWT from the Authorization header, the only place it is read from.
+
+    A browser never attaches that header by itself, so a page on another site can't act as a logged-in user."""
     auth_header = request.headers.get("Authorization")
     if auth_header and auth_header.startswith("Bearer "):
         return auth_header[7:]  # Strip "Bearer " to get just the token
-
-    # Fallback: check cookie (for browser-based sessions)
-    token = request.cookies.get("ravel_token")
-    if token:
-        return token
-
     return None
 
 
