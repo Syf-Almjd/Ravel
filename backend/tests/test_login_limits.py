@@ -143,3 +143,33 @@ def test_the_failures_of_accounts_not_tried_for_fifteen_minutes_are_dropped(cloc
         "account:new@example.com", "account:new@example.com|y",
         "account:recent@example.com", "account:recent@example.com|x",
     ]
+
+
+def change_password(client, headers, current):
+    body = {"current_password": current, "new_password": "another-passphrase"}
+    return client.put("/api/auth/me", json=body, headers=headers)
+
+
+@pytest.fixture
+def account(client):
+    body = {"email": "new@example.com", "password": GOOD, "display_name": "New User"}
+    return {"Authorization": f"Bearer {client.post('/api/auth/register', json=body).json()['token']}"}
+
+
+def test_the_current_password_can_be_tried_five_times_a_minute_from_one_address(client, account, from_address):
+    from_address(STRANGERS[0])
+    assert [change_password(client, account, "wrong-password").status_code for _ in range(5)] == [400] * 5
+    resp = change_password(client, account, GOOD)
+    assert (resp.status_code, resp.json()["detail"]) == (429, middleware.LOGIN_LIMITED)
+
+
+def test_failed_current_password_checks_make_the_account_wait_like_failed_logins(client, account, from_address, clock):
+    for address in STRANGERS[:5]:
+        from_address(address)
+        assert change_password(client, account, "wrong-password").status_code == 400
+    from_address(STRANGERS[0])
+    resp = change_password(client, account, GOOD)
+    assert (resp.status_code, resp.headers["Retry-After"]) == (429, "1")
+    assert login(client, "new@example.com", GOOD).status_code == 429
+    clock[0] += 1
+    assert change_password(client, account, GOOD).status_code == 200
