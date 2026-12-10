@@ -161,6 +161,8 @@ app = FastAPI(
     description="Runtime Security Platform for AI Agents",
     version="2.0.0",
     lifespan=lifespan,
+    # A larger body, JSON or upload, is answered 413 before it is read
+    max_body_size=config.MAX_BODY_BYTES,
 )
 
 app.add_middleware(

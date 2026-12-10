@@ -84,7 +84,7 @@ def test_the_proxy_trusted_for_the_client_address_is_set_by_the_deployment():
     assert "FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}" in compose()["ravel"]["environment"]
 
 
-@pytest.mark.parametrize("name", ["RAVEL_JWT_SECRET", "RAVEL_CORS_ORIGINS"])
+@pytest.mark.parametrize("name", ["RAVEL_JWT_SECRET", "RAVEL_CORS_ORIGINS", "RAVEL_MAX_BODY_BYTES"])
 def test_an_optional_setting_reaches_the_app_only_when_it_is_set(name):
     """Named without a value, compose passes the variable when it is set and leaves it out when it is not,
     so an unset value never reaches the server as an empty string."""
