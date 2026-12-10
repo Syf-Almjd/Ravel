@@ -104,5 +104,8 @@ jobs:
       - name: Install Frontend Dependencies
         run: npm ci
 
+      - name: Run Frontend Tests
+        run: npm test
+
       - name: Build and Prerender Nuxt App
         run: npm run generate
