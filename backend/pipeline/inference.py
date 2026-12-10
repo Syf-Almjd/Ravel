@@ -15,7 +15,7 @@ Sends the processed prompt to an AI model (via Ollama) and gets the response.
 Key features:
 - Supports ANY Ollama-compatible model (Llama, Mistral, Phi, etc.)
 - Applies Chain-of-Thought wrapping for complex queries (from EASE routing)
-- Dynamically switches endpoints/models per persona ("skin")
+- Switches models per persona ("skin") on the configured model server
 - Prepends system prompts and user memories to personalize responses
 """
 
@@ -68,8 +68,8 @@ class SLMInference:
         prompt_parts.append(user_prompt)                 # The actual question
         prompt = "\n\n".join(prompt_parts)
 
-        # Use custom endpoint/model if set by the persona, otherwise use defaults
-        ollama_url = ctx.ollama_endpoint if ctx.ollama_endpoint else self.base_url
+        # The model server is the configured one; a request may name a model on it
+        ollama_url = self.base_url
         model = ctx.model_name if ctx.model_name else config.MODEL_NAME
 
         try:
@@ -104,8 +104,7 @@ class SLMInference:
             # Ollama isn't running or wrong URL
             ctx.slm_response = (
                 "Could not connect to SLM backend. "
-                "Please ensure Ollama is running on "
-                f"{ollama_url}"
+                "Please ensure Ollama is running."
             )
         except Exception as e:
             ctx.slm_response = f"Inference error: {str(e)}"

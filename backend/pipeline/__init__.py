@@ -54,7 +54,6 @@ class PipelineContext:
     stages_executed: list = field(default_factory=list)   # Which stages actually ran
 
     # ── Dynamic configuration (set per-request) ──────────────
-    ollama_endpoint: str = ""        # Custom model endpoint (if not using default)
     model_name: str = ""             # Which model to use
     system_prompt: str = ""          # The persona's system prompt
     formatted_memories: str = ""     # User memories injected into the prompt
@@ -114,7 +113,6 @@ class Pipeline:
 
         # Apply any per-request configuration (from persona skins, etc.)
         if config:
-            ctx.ollama_endpoint = config.get("ollama_endpoint", "")
             ctx.model_name = config.get("model_name", "")
             ctx.system_prompt = config.get("system_prompt", "")
             ctx.formatted_memories = config.get("formatted_memories", "")

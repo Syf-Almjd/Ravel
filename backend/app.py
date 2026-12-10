@@ -168,7 +168,6 @@ app.include_router(admin_router)
 class QueryRequest(BaseModel):
     query: str
     bypass_guard: bool = False  # For benchmarking: skip safety layers
-    ollama_endpoint: str | None = None
     model_name: str | None = None
 
 
@@ -180,7 +179,6 @@ class ChatRequest(BaseModel):
     enable_ease: bool = True
     enable_drag: bool = True
     enable_dola: bool = True
-    ollama_endpoint: str | None = None
     model_name: str | None = None
 
 
@@ -255,10 +253,7 @@ async def process_query(req: QueryRequest, user: database.User = Depends(require
             content={"error": "Query cannot be empty"},
         )
 
-    pipeline_config = {
-        "ollama_endpoint": req.ollama_endpoint,
-        "model_name": req.model_name
-    }
+    pipeline_config = {"model_name": req.model_name}
     ctx = await pipeline.run(req.query, config=pipeline_config)
     record_query(ctx)
     res = ctx.to_response()
@@ -300,7 +295,6 @@ async def process_query_raw(req: QueryRequest, user: database.User = Depends(req
     from pipeline import PipelineContext
 
     ctx = PipelineContext(raw_input=req.query, sanitized_input=req.query)
-    ctx.ollama_endpoint = req.ollama_endpoint or ""
     ctx.model_name = req.model_name or ""
     ctx.augmented_prompt = req.query
     ctx.ease_route = "DIRECT"
@@ -438,7 +432,6 @@ async def process_chat(
         "enable_ease": req.enable_ease,
         "enable_drag": req.enable_drag,
         "enable_dola": req.enable_dola,
-        "ollama_endpoint": req.ollama_endpoint,
         "model_name": req.model_name,
         "system_prompt": system_prompt,
         "formatted_memories": formatted_memories
@@ -833,16 +826,12 @@ async def get_conversation_messages(conv_id: str, user = Depends(require_auth), 
 
 
 @app.get("/api/health")
-async def health_check(ollama_endpoint: str | None = None):
-    """Health check endpoint."""
-    import httpx
-
-    endpoint = ollama_endpoint or config.OLLAMA_BASE_URL
+async def health_check():
+    """Health check endpoint. Asks the configured model server, and no other address."""
     ollama_ok = False
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"{endpoint}/api/tags")
-            ollama_ok = resp.status_code == 200
+        resp = await slm.client.get(f"{slm.base_url}/api/tags", timeout=5.0)
+        ollama_ok = resp.status_code == 200
     except Exception:
         pass
 
