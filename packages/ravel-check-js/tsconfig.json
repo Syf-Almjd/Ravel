@@ -7,7 +7,7 @@
     "moduleResolution": "NodeNext",
     "strict": true,
     "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": false,
+    "exactOptionalPropertyTypes": true,
     "declaration": true,
     "sourceMap": false,
     "rootDir": "src",
