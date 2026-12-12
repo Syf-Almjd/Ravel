@@ -8,8 +8,17 @@ Changes to the Ravel engine, the `ravel` package in this folder. Versions follow
 
 - **`Finding.span` points into the text passed to `check()`**, not into `sanitized_text`: `text[start:end]` is what matched, whichever reading of the text found it. Positions count code points, as Python strings do. A caller that sliced `sanitized_text` with a span must slice the original text instead.
 - **Size limits are measured on the text as passed to `check()`**, before anything is removed: its UTF-8 bytes, with a lone surrogate counted as 3, and its words split on whitespace. They were measured on the cleaned text, so invisible characters did not count towards `max_bytes`. This is what the README always said.
-- Detection now finds more, so a text that passed before can be blocked: on the README's 20 injection attempts the default policy blocks 20 (was 18) and the patterns alone block 7 (was 5). The README's 20 ordinary sentences get the same verdicts as before.
-- Checking a long text with hidden characters or letters outside ASCII takes longer, because there are more readings to search. On one machine, 1 MB of Cyrillic text took about 1 s (about 0.5 s before), and 16 KB, the default size limit, about 10 ms, as before.
+- **The classifier is retrained** on six openly licensed public datasets (`training/`), with the same family of model: TF-IDF features, now words and characters, and a linear SVM with calibrated probabilities. On a held-out part of those datasets, the classifier alone:
+
+  | model | precision | recall | false-positive rate |
+  |---|---|---|---|
+  | 0.1.0's | 26.8% | 88.7% (85.9 to 91.0) | 78.1% (76.2 to 80.0) |
+  | 0.2.0's | 90.9% | 85.9% (82.9 to 88.5) | 2.8% (2.1 to 3.6) |
+
+  Read it with its limits. The numbers are in-distribution: the new model learned from the same datasets, and 0.1.0's did not. It catches 69.3% of the in-the-wild jailbreaks where 0.1.0's model caught 98.8%, and 85.9% of jackhhao's where it caught 100%. On the README's 20 injection attempts it misses 5, among them both instructions addressed to a model inside a passage. The rule set before the comparison was to ship it only if it was better on both the false-positive rate and the recall; it was shipped all the same, because the recall intervals overlap and a classifier that objects to 78% of ordinary text cannot be used. The sanitizer's phrase and marker checks still run in front of it.
+- Verdicts change both ways. On the README's 40 texts the default policy now blocks 16 of the 20 injection attempts (0.1.0: 18) and 7 of the 20 ordinary sentences (0.1.0: 13). The patterns alone block 7 of the injection attempts (0.1.0: 5).
+- The model files are 3.6 MB (0.3 MB before). On one machine, importing the package and loading them took about 1.1 s (0.85 s), and checking 16 KB, the default size limit, about 15 ms (9.5 ms).
+- Checking a long text with hidden characters or letters outside ASCII takes longer, because there are more readings to search: on the same machine, reading 1 MB of Cyrillic text took about 1 s (about 0.5 s before).
 
 ### Fixed
 
@@ -21,8 +30,12 @@ Changes to the Ravel engine, the `ravel` package in this folder. Versions follow
 ### Added
 
 - The `control_characters` finding (category `hidden_characters`, does not block): control characters other than whitespace, such as NUL and ESC, are kept in `sanitized_text`, counted, and read past by detection. They were not reported before.
-- `training/`: an evaluation of the classifier on six openly licensed public datasets, each pinned to a commit and to the sha256 of its files, and on 100 ordinary sentences written for it; and a script that retrains the same family of model. The numbers are in the README under "The classifier, measured". The retrained model was not shipped: on the held-out split its false-positive rate was 2.8% against 78.1%, but its recall was 85.9% against 88.7%, and the rule was to ship only a model better on both. The package keeps 0.1.0's model.
+- `training/`: the datasets, each pinned to a commit and to the sha256 of its files; 100 ordinary sentences written for the evaluation; the training script; and the evaluation, which writes the model and its hashes into the package. The numbers are in the README under "The classifier, measured".
 - This changelog.
+
+### Removed
+
+- `backend/scripts/train_guard.py`, which trained 0.1.0's model from a hand-written set and wrote it into the package, and its test. The model is trained and measured in `training/`.
 
 ## 0.1.0
 
