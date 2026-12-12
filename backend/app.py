@@ -47,7 +47,7 @@ import anyio
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -177,6 +177,26 @@ app = FastAPI(
     openapi_url="/openapi.json" if config.API_DOCS else None,
 )
 
+class DeclaredBodyLimit:
+    """Answers 413 to a request whose Content-Length is over the body limit, before any route runs, so that a route
+    that reads no body (a delete, a logout) has no effect either. A body sent without a length is counted as it is
+    read, by max_body_size above."""
+
+    def __init__(self, app, limit: int):
+        self.app = app
+        self.limit = limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            for name, value in scope["headers"]:
+                length = value.strip()
+                if name == b"content-length" and (not length.isdigit() or len(length) > 18 or int(length) > self.limit):
+                    await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(DeclaredBodyLimit, limit=config.MAX_BODY_BYTES)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
