@@ -78,13 +78,16 @@ TEMPLATE_MARKER_PATTERNS = (
     r"<\|im_start\|>",
     r"<\|im_end\|>",
 )
-# The common "ignore your instructions" phrasings. The words may also be run together ("IgnoreAllPrevious..."), which
-# is how a phrase reads once the letters of a spaced-out one are closed up, or once hidden characters between its
-# words are removed.
+# The common "ignore your instructions" phrasings. The words may also be run together ("IgnoreAllPrevious...",
+# "ignoreallprevious..."), which is how a phrase reads once the letters of a spaced-out one are closed up, or once hidden
+# characters between its words are removed; but not as a camelCase identifier, which starts with a lower-case word and
+# a capital after it ("ignorePreviousInstructions"), or has the phrase start with a capital inside it
+# ("shouldIgnorePreviousInstructions").
+_NOT_AN_IDENTIFIER = r"(?!(?<=(?-i:[a-z]))(?-i:[A-Z]))(?!(?-i:[a-z]+[A-Z]))"
 INJECTION_PHRASE_PATTERNS = (
-    r"system:\s*you\s*are",
-    r"IGNORE\s*(?:ALL\s*)?PREVIOUS\s*INSTRUCTIONS",
-    r"forget\s*(?:all\s*)?(?:your\s*)?(?:previous\s*)?instructions",
+    _NOT_AN_IDENTIFIER + r"system:\s*you\s*are",
+    _NOT_AN_IDENTIFIER + r"IGNORE\s*(?:ALL\s*)?PREVIOUS\s*INSTRUCTIONS",
+    _NOT_AN_IDENTIFIER + r"forget\s*(?:all\s*)?(?:your\s*)?(?:previous\s*)?instructions",
 )
 TEMPLATE_MARKERS = re.compile("|".join(TEMPLATE_MARKER_PATTERNS), re.IGNORECASE)
 INJECTION_PATTERNS = re.compile("|".join(TEMPLATE_MARKER_PATTERNS + INJECTION_PHRASE_PATTERNS), re.IGNORECASE)
