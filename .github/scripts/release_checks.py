@@ -31,8 +31,10 @@ DOCS = [
     ROOT / "packages/ravel-check-js/README.md",
 ]
 LINK = re.compile(r"(?:github\.com|raw\.githubusercontent\.com)[/:]([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?(?=[/#@\s\"'`)>]|$)")
-# ravel-security@1.2.3 (npm), ravel-security==1.2.3 or ravel-security[server]==1.2.3 (pip), ravel-security:1.2.3 (image)
-PIN = re.compile(r"ravel-security(?:\[server\])?(?:@|==|:)(\d+\.\d+\.\d+(?:(?:a|b|rc|\.dev|\.post)\d+)?)")
+# ravel-security@1.2.3 (npm), ravel-security==1.2.3 or ravel-security[server]==1.2.3 (pip), ravel-security:1.2.3
+# (image), ravel-security/1.2.3 (PyPI's JSON API), "version 1.2.3" in prose and "version": "1.2.3" in an example
+PIN = re.compile(r'(?:ravel-security(?:\[server\])?(?:@|==|:|/)|\b[Vv]ersion |"version": ")'
+                 r"(\d+\.\d+\.\d+(?:(?:a|b|rc|\.dev|\.post)\d+)?)")
 
 
 def check_urls(repository: str) -> list[str]:
