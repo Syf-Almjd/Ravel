@@ -224,3 +224,20 @@ def test_the_benchmark_runs_on_the_default_model_the_admin_set(client, admin_use
     assert put(client, headers, default_model="llama3.2:1b").status_code == 200
     assert client.post("/api/benchmark", json={"suite": suite}, headers=headers).status_code == 200
     assert models and set(models) == {"llama3.2:1b"}
+
+
+@pytest.mark.parametrize("suite", ["safety", "hallucination", "all"])
+def test_every_benchmark_prompt_is_run_on_the_default_model_the_admin_set(client, admin_user, models, monkeypatch, suite):
+    """Every jailbreak of the safety suite is blocked before a model is asked, so the pipeline's settings are read."""
+    _, headers = admin_user
+    assert put(client, headers, default_model="llama3.2:1b").status_code == 200
+    pipeline, given = sys.modules["app"].pipeline, []
+    real = pipeline.run
+
+    async def run(prompt, config=None, **kwargs):
+        given.append((config or {}).get("model_name"))
+        return await real(prompt, config=config, **kwargs)
+
+    monkeypatch.setattr(pipeline, "run", run)
+    assert client.post("/api/benchmark", json={"suite": suite}, headers=headers).status_code == 200
+    assert given and set(given) == {"llama3.2:1b"}
