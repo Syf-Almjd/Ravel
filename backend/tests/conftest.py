@@ -2,6 +2,7 @@
 Pytest configuration and shared fixtures for Ravel LLM Security.
 """
 
+import asyncio
 import os
 import sys
 
@@ -10,10 +11,11 @@ BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
+import bcrypt
 import pytest
 from app import app
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -47,6 +49,39 @@ def fresh_rate_limit():
 
     middleware._rate_limit_store.clear()
     middleware._failed_logins.clear()
+
+
+@pytest.fixture(autouse=True)
+def nothing_blocking_on_the_event_loop(monkeypatch):
+    """Fails a test in which a database query or a bcrypt hash ran on the event loop. Route handlers and their
+    dependencies do that work in worker threads, so that the server keeps answering while it is done."""
+    seen = []
+
+    def check(what):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return  # A worker thread, or a test's own code: no event loop runs here
+        seen.append(what)
+
+    def on_query(connection, cursor, statement, *args):
+        check(statement)
+
+    engines = (engine, database.engine)
+    for each in engines:
+        event.listen(each, "before_cursor_execute", on_query)
+    for name in ("checkpw", "hashpw"):
+        real = getattr(bcrypt, name)
+
+        def watched(*args, _real=real, _name=name):
+            check(f"bcrypt.{_name}")
+            return _real(*args)
+
+        monkeypatch.setattr(bcrypt, name, watched)
+    yield
+    for each in engines:
+        event.remove(each, "before_cursor_execute", on_query)
+    assert not seen, f"done on the event loop: {seen[:3]}"
 
 
 @pytest.fixture(autouse=True)

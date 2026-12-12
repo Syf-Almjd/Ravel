@@ -98,13 +98,9 @@ pipeline.add("ris", RISScorer())
 telemetry_data: list[tuple[str, dict]] = []
 request_history: list[tuple[str, dict]] = []
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Startup/shutdown lifecycle."""
-    print("╔══════════════════════════════════════════╗")
-    print("║            Ravel v2.0 Starting           ║")
-    print("╚══════════════════════════════════════════╝")
 
+def prepare_database():
+    """Create the tables, seed the built-in templates and make the admin account the deployment names."""
     # 1. Initialize Database
     database.init_db()
 
@@ -149,6 +145,17 @@ async def lifespan(app: FastAPI):
             )
     finally:
         db.close()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup/shutdown lifecycle."""
+    print("╔══════════════════════════════════════════╗")
+    print("║            Ravel v2.0 Starting           ║")
+    print("╚══════════════════════════════════════════╝")
+
+    # The database work and the admin's password hash are done in a worker thread, like a request's
+    await run_in_threadpool(prepare_database)
 
     policy_engine.init_policy()
     print(f"  SLM Backend:  {config.OLLAMA_BASE_URL}")
