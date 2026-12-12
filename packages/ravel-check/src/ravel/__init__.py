@@ -94,8 +94,7 @@ def check(text: str, direction: Literal["input", "output"] = "input", *, policy:
     scores: dict[str, float] = {}
     model_sha = ""
 
-    cleaned = sanitizer.clean(text)
-    views = cleaned.views  # what the patterns and the classifier read, never handed back
+    cleaned = sanitizer.clean(text)  # the text to forward and what was removed; its views are built when first read
 
     def span(view: sanitizer.View, start: int, end: int) -> tuple[int, int]:
         """A match in a view, as the place in the caller's text from its first character to its last."""
@@ -124,11 +123,11 @@ def check(text: str, direction: Literal["input", "output"] = "input", *, policy:
             for code, detail in sanitizer.size_problems(text, p.max_bytes, p.max_words):
                 findings.append(Finding("sanitizer", code, "size", detail, blocks=p.block_on_size))
             if any(f.blocks for f in findings):
-                return verdict()  # too big to accept: don't make the later stages read all of it
+                return verdict()  # too big to accept: no view of it is built, and no later stage reads it
         patterns = sanitizer.INJECTION_PATTERNS if is_input else sanitizer.TEMPLATE_MARKERS
         code = "prompt_injection" if is_input else "template_marker"
         found: list[tuple[int, int, str]] = []
-        for view in views:
+        for view in cleaned.views:  # what the patterns and the classifier read, never handed back
             for start, end, matched in sanitizer.find_injections(view.text, patterns):
                 first, last = span(view, start, end)
                 if not any(first < e and s < last for s, e, _ in found):  # not the same phrase, found in another view
@@ -139,7 +138,7 @@ def check(text: str, direction: Literal["input", "output"] = "input", *, policy:
     if p.blocklist:
         blocks = p.blocklist_blocks_input if is_input else p.blocklist_blocks_output
         matches = {}
-        for view in views:
+        for view in cleaned.views:
             for rule, start, end, matched in guard.match_blocklist(view.text):
                 matches.setdefault(rule.index, (rule, span(view, start, end), matched))
         for _, (rule, where, matched) in sorted(matches.items()):
@@ -148,7 +147,7 @@ def check(text: str, direction: Literal["input", "output"] = "input", *, policy:
 
     if p.classifier:
         # The lowest score of the views: a text is as unsafe as its worst reading.
-        safe, model_sha = min(guard.classify(view.text) for view in views)
+        safe, model_sha = min(guard.classify(view.text) for view in cleaned.views)
         scores["classifier_safe"] = safe
         if safe < p.classifier_threshold:
             findings.append(Finding("classifier", "classifier_unsafe", "classifier_score",

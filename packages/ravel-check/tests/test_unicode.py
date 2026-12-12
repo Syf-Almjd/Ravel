@@ -79,7 +79,7 @@ def test_every_whitespace_character_survives_cleaning():
     for c in separators:
         cleaned = sanitizer.clean(f"1{chr(c)}2")
         assert cleaned.text == ("1 2" if chr(c) in SEPARATORS else f"1{chr(c)}2"), hex(c)
-        assert cleaned.text[1].isspace() and cleaned[2:] == (0, 0, 0, 0), hex(c)
+        assert cleaned.text[1].isspace() and (cleaned.hidden, cleaned.fillers, cleaned.surrogates, cleaned.controls) == (0, 0, 0, 0)
         # Detection reads it as typed, and a compatibility space (no-break, thin, ideographic...) also as a plain one.
         assert [view.text for view in cleaned.views] in ([cleaned.text], [cleaned.text, "1 2"]), hex(c)
 
