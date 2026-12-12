@@ -48,6 +48,10 @@ ERRORS = {
     503: {"model": ErrorOut, "description": "starting (the classifier is loading) or overloaded; see Retry-After"},
     504: {"model": ErrorOut, "description": "the check did not finish within the time limit"},
 }
+CHECK_PATHS = frozenset({"/v1/check", "/v1/check/batch"})
+STARTING = (503, "starting", "the classifier is still loading; try again in a moment", {"retry-after": "1"})
+OVERLOADED = (503, "overloaded", "every check thread is busy and the queue is full; try again shortly",
+              {"retry-after": "1"})
 
 
 class ApiError(Exception):
@@ -59,6 +63,14 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
     """The server's ASGI app. check_fn is ravel.check; tests pass another to make a check slow."""
     pool = CheckPool(settings.threads, settings.max_queue, settings.timeout)
     state = {"ready": False, "model_sha": ""}
+
+    def precheck(path: str) -> tuple | None:
+        """A check that would be refused once its body was read is refused before: reading it would be wasted."""
+        if path not in CHECK_PATHS:
+            return None
+        if not state["ready"]:
+            return STARTING
+        return OVERLOADED if pool.full else None
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -81,7 +93,7 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
 
     def ready() -> None:
         if not state["ready"]:
-            raise ApiError(503, "starting", "the classifier is still loading; try again in a moment", {"retry-after": "1"})
+            raise ApiError(*STARTING)
 
     def limit_text(text: str, item: str = "") -> None:
         size = len(text.encode("utf-8", "surrogatepass"))  # a lone surrogate is checked too, so count it
@@ -92,9 +104,8 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
     async def run(fn: Callable[[], object]) -> object:
         try:
             return await pool.run(fn)
-        except Overloaded:
-            raise ApiError(503, "overloaded", "every check thread is busy and the queue is full; try again shortly",
-                           {"retry-after": "1"}) from None
+        except Overloaded:  # it filled up while the body was read
+            raise ApiError(*OVERLOADED) from None
         except CheckTimeout:
             raise ApiError(504, "timeout", f"the check did not finish within {settings.timeout} s") from None
 
@@ -182,7 +193,7 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
         return api.openapi_schema
 
     api.openapi = openapi  # type: ignore[method-assign]
-    return Gate(api, settings)
+    return Gate(api, settings, precheck)
 
 
 def create_app_from_env() -> Gate:
