@@ -4,6 +4,7 @@ JSON answer for any error the routes did not answer themselves.
 The key is checked before any of the body is read, and the body is read here, up to the limit, before the routes see
 it: a body over the limit is answered 413 as soon as its declared length, or the bytes received, pass the limit."""
 
+import asyncio
 import hmac
 import json
 import logging
@@ -23,6 +24,7 @@ Send = Callable[[Message], Awaitable[None]]
 OPEN_PATHS = frozenset({"/v1/health", "/openapi.json"})  # answered without the API key
 KNOWN_PATHS = OPEN_PATHS | {"/v1/check", "/v1/check/batch", "/v1/version"}
 REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+CLOSE = [(b"connection", b"close")]
 
 
 def error_body(code: str, message: str, request_id: str, **extra: object) -> dict:
@@ -51,8 +53,12 @@ class Gate:
         self.key = settings.api_key.encode()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":  # lifespan
+        if scope["type"] == "lifespan":
             await self.app(scope, receive, send)
+            return
+        if scope["type"] != "http":  # a WebSocket: not served (uvicorn runs with ws="none", so none should arrive)
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
             return
         given = (header(scope, b"x-request-id") or b"").decode("latin-1")
         request_id = given if REQUEST_ID.fullmatch(given) else uuid.uuid4().hex
@@ -105,23 +111,36 @@ class Gate:
         return scheme.lower() == b"bearer" and hmac.compare_digest(token.strip(), self.key)
 
     async def read_body(self, scope: Scope, receive: Receive, send: Send, request_id: str) -> Receive | None:
-        """The whole body, up to the limit, as a new receive for the app; None when an answer was already sent."""
-        limit = self.settings.max_body_bytes
+        """The whole body, up to the limit, as a new receive for the app; None when no answer is to be given (one was
+        sent already, or the client has gone)."""
+        limit, seconds = self.settings.max_body_bytes, self.settings.body_timeout
         too_large = error_body("body_too_large", f"the request body is over the limit of {limit} bytes",
                                request_id)
         declared = header(scope, b"content-length") or b""  # the HTTP server refuses one that is not a number
         if declared.isdigit() and int(declared) > limit:
-            await send_json(send, 413, too_large, [(b"connection", b"close")])
+            await send_json(send, 413, too_large, CLOSE)
             return None
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + seconds
         chunks, size = [], 0
         while True:
-            message = await receive()
+            try:
+                message = await asyncio.wait_for(receive(), max(deadline - loop.time(), 0))
+            except TimeoutError:
+                await send_json(send, 408, error_body(
+                    "body_timeout", f"the request body did not all arrive within {seconds} s", request_id), CLOSE)
+                return None
+            except asyncio.CancelledError:  # the server is stopping, and has waited RAVEL_SHUTDOWN_TIMEOUT for this
+                await send_json(send, 503, error_body(
+                    "shutting_down", "the server is stopping; send the request again", request_id), CLOSE)
+                return None
             if message["type"] == "http.disconnect":
+                scope["state"]["log"]["disconnected"] = True
                 return None
             chunk = message.get("body", b"")
             size += len(chunk)
             if size > limit:
-                await send_json(send, 413, too_large, [(b"connection", b"close")])
+                await send_json(send, 413, too_large, CLOSE)
                 return None
             chunks.append(chunk)
             if not message.get("more_body", False):
