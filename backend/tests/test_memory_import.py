@@ -34,7 +34,7 @@ def test_an_importance_from_0_to_1_is_imported(client, db_session, regular_user,
     assert stored(db_session, user) == [("Not rated", 0.5), ("Rated", importance)]
 
 
-@pytest.mark.parametrize("importance", [-0.1, 1.01, 5])
+@pytest.mark.parametrize("importance", [-0.1, 1.01, 5, True, False])
 def test_the_api_takes_an_importance_from_0_to_1_only(client, db_session, regular_user, importance):
     user, headers = regular_user
     add = {"memory_type": "fact", "content": "Likes tea"}
