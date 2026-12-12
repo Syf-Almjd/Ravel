@@ -24,7 +24,23 @@ export class RavelError extends Error {
 }
 
 /** The server answered with an error (4xx or 5xx). */
-export class RavelApiError extends RavelError {}
+export class RavelApiError extends RavelError {
+  /** For a 422 invalid_request: each field that is not valid and what is wrong with it. */
+  readonly details: ReadonlyArray<{ field: string; message: string }> | undefined;
+
+  constructor(
+    message: string,
+    options: {
+      code: string;
+      status?: number | undefined;
+      requestId?: string | undefined;
+      details?: ReadonlyArray<{ field: string; message: string }> | undefined;
+    },
+  ) {
+    super(message, options);
+    this.details = options.details;
+  }
+}
 
 /** 401: no API key, or the wrong one. */
 export class RavelAuthError extends RavelApiError {}
