@@ -9,6 +9,7 @@ import {
 } from "./errors.js";
 import type {
   BatchItem,
+  CheckManyOptions,
   CheckOptions,
   Finding,
   Health,
@@ -19,6 +20,10 @@ import type {
 } from "./types.js";
 
 const DEFAULT_TIMEOUT_MS = 5000;
+const DEFAULT_MAX_BATCH = 64; // the server's default RAVEL_MAX_BATCH
+const DEFAULT_MAX_BODY_BYTES = 786_432; // 768 KiB, well under the server's default RAVEL_MAX_BODY_BYTES of 1 MiB
+
+type Sent = { text: string; direction?: unknown; policy?: unknown };
 
 /** A client for the Ravel check engine's HTTP server (`ravel-security serve`). */
 export class RavelClient {
@@ -59,26 +64,48 @@ export class RavelClient {
     return asVerdict(json, requestId);
   }
 
-  /** Check several texts in one call (at most the server's RAVEL_MAX_BATCH, default 64). Verdicts come in order. */
+  /**
+   * Check several texts in one request: at most the server's RAVEL_MAX_BATCH (default 64), within its
+   * RAVEL_MAX_BODY_BYTES (default 1 MiB). Verdicts come in order. For any number of texts, use `checkMany()`.
+   */
   async checkBatch(items: ReadonlyArray<string | BatchItem>, options: CheckOptions = {}): Promise<Verdict[]> {
     if (!Array.isArray(items) || items.length === 0) {
       throw new TypeError("items must be a non-empty array");
     }
-    const shared = defaults(options);
-    const sent = items.map((item, i) =>
-      typeof item === "string"
-        ? { text: item, ...shared }
-        : { ...shared, ...stripUndefined(item), text: requireText(item?.text, `items[${i}].text`) },
-    );
-    const { json, requestId } = await this.#request("POST", "/v1/check/batch", { items: sent }, options);
-    const results = (json as { results?: unknown }).results;
-    if (!Array.isArray(results) || results.length !== items.length) {
-      throw new RavelResponseError("the server's answer does not hold one verdict per item", {
-        code: "bad_response",
-        requestId,
-      });
+    return this.#batch(prepare(items, options), options);
+  }
+
+  /**
+   * Check any number of texts, in as many requests as it takes, one after the other. A request holds at most
+   * `maxBatch` texts and `maxBodyBytes` of JSON; one the server still refuses as too large (413) is split in two and
+   * sent again. A text the server refuses as too large on its own gets a verdict that blocks, with one finding of
+   * stage "client", code "too_large" and category "size", so it is never forwarded unchecked and is not mistaken
+   * for an outage. Any other error rejects the whole call: catch it with `failClosed`. Verdicts come in order.
+   */
+  async checkMany(items: ReadonlyArray<string | BatchItem>, options: CheckManyOptions = {}): Promise<Verdict[]> {
+    if (!Array.isArray(items)) throw new TypeError("items must be an array");
+    const maxBatch = options.maxBatch ?? DEFAULT_MAX_BATCH;
+    const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+    if (!Number.isInteger(maxBatch) || maxBatch < 1) throw new TypeError(`maxBatch must be an integer of at least 1`);
+    if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1024) {
+      throw new TypeError(`maxBodyBytes must be an integer of at least 1024`);
     }
-    return results.map((v) => asVerdict(v, requestId));
+    const sent = prepare(items, options);
+    const verdicts: Verdict[] = [];
+    let group: Sent[] = [];
+    let bytes = BATCH_ENVELOPE_BYTES;
+    for (const item of sent) {
+      const size = utf8Length(JSON.stringify(item)) + 1; // and a comma
+      if (group.length > 0 && (group.length === maxBatch || bytes + size > maxBodyBytes)) {
+        verdicts.push(...(await this.#batchOrSplit(group, options)));
+        group = [];
+        bytes = BATCH_ENVELOPE_BYTES;
+      }
+      group.push(item);
+      bytes += size;
+    }
+    if (group.length > 0) verdicts.push(...(await this.#batchOrSplit(group, options)));
+    return verdicts;
   }
 
   /** "ok" once the server has loaded its classifier, "starting" before. Rejects when the server can't be reached. */
@@ -101,6 +128,32 @@ export class RavelClient {
       throw new RavelResponseError("the server's version answer is not a Ravel one", { code: "bad_response", requestId });
     }
     return { version: info.version, model_sha: info.model_sha, api: "v1" };
+  }
+
+  async #batch(sent: Sent[], options: RequestOptions): Promise<Verdict[]> {
+    const { json, requestId } = await this.#request("POST", "/v1/check/batch", { items: sent }, options);
+    const results = (json as { results?: unknown }).results;
+    if (!Array.isArray(results) || results.length !== sent.length) {
+      throw new RavelResponseError("the server's answer does not hold one verdict per item", {
+        code: "bad_response",
+        requestId,
+      });
+    }
+    return results.map((v) => asVerdict(v, requestId));
+  }
+
+  async #batchOrSplit(group: Sent[], options: RequestOptions): Promise<Verdict[]> {
+    try {
+      return await this.#batch(group, options);
+    } catch (error) {
+      if (!(error instanceof RavelApiError) || error.status !== 413) throw error;
+      if (group.length === 1) return [tooLarge(error)];
+      const half = Math.ceil(group.length / 2);
+      return [
+        ...(await this.#batchOrSplit(group.slice(0, half), options)),
+        ...(await this.#batchOrSplit(group.slice(half), options)),
+      ];
+    }
   }
 
   async #request(
@@ -168,6 +221,48 @@ export class RavelClient {
 
 function defaults(options: CheckOptions): Omit<BatchItem, "text"> {
   return stripUndefined({ direction: options.direction ?? "input", policy: options.policy });
+}
+
+/** The items as the server takes them, each with the shared direction and policy where it has none of its own. */
+function prepare(items: ReadonlyArray<string | BatchItem>, options: CheckOptions): Sent[] {
+  const shared = defaults(options);
+  return items.map((item, i) => {
+    if (typeof item === "string") return { text: item, ...shared };
+    if (item === null || typeof item !== "object") {
+      throw new TypeError(`items[${i}] must be a string or an object with a text, not ${item === null ? "null" : typeof item}`);
+    }
+    return { ...shared, ...stripUndefined(item), text: requireText(item.text, `items[${i}].text`) };
+  });
+}
+
+const BATCH_ENVELOPE_BYTES = utf8Length(JSON.stringify({ items: [] }));
+
+function utf8Length(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+/** The verdict for a text the server would not take for its size: it blocks, as an unchecked text must. */
+function tooLarge(error: RavelApiError): Verdict {
+  return {
+    blocked: true,
+    flagged: false,
+    reasons: [
+      {
+        stage: "client",
+        code: "too_large",
+        category: "size",
+        detail: `not checked: the server refused the text as too large (${error.code})`,
+        span: null,
+        spanUtf16: null,
+        blocks: true,
+      },
+    ],
+    sanitized_text: "",
+    scores: {},
+    version: "",
+    model_sha: "",
+    ms: 0,
+  };
 }
 
 function stripUndefined<T extends object>(value: T): T {

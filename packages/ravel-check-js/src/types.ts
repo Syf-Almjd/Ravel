@@ -89,6 +89,16 @@ export interface CheckOptions extends RequestOptions {
   policy?: Policy | undefined;
 }
 
+export interface CheckManyOptions extends CheckOptions {
+  /** The most texts sent in one request. Default 64, the server's default RAVEL_MAX_BATCH. */
+  maxBatch?: number | undefined;
+  /**
+   * The largest request body sent, in bytes. Default 786432 (768 KiB), well under the server's default
+   * RAVEL_MAX_BODY_BYTES of 1 MiB. A request the server still finds too large is split in two and sent again.
+   */
+  maxBodyBytes?: number | undefined;
+}
+
 /** One text of a batch. Its direction and policy, when left out, are the ones given to `checkBatch()`. */
 export interface BatchItem {
   text: string;
