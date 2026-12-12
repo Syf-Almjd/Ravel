@@ -1,5 +1,6 @@
 """
-The server reads no request body over its limit, JSON or upload: a larger one is answered 413 before it is read.
+The server reads no request body over its limit, JSON or upload, and runs no route for one: a larger one is answered
+413 before it is read when its length is declared, and as soon as it passes the limit when it is not.
 """
 
 import asyncio
@@ -85,6 +86,22 @@ def test_a_route_that_reads_no_body_does_not_run_when_the_declared_body_is_over_
     assert call("/api/auth/logout", over, [b""]) == (413, 0)
     assert [m["content"] for m in client.get("/api/memories", headers=headers).json()] == ["Likes tea"]
     assert client.get("/api/auth/me", headers=headers).status_code == 200
+
+
+def test_a_route_that_reads_no_body_does_not_run_when_a_body_without_a_length_passes_the_limit(client, regular_user):
+    _, headers = regular_user
+    memory = client.post("/api/memories", json={"memory_type": "fact", "content": "Likes tea"}, headers=headers)
+    chunk = b"x" * (LIMIT // 2)
+    assert call(f"/api/memories/{memory.json()['id']}", headers, [chunk] * 3, "DELETE") == (413, 3)
+    assert call("/api/auth/logout", headers, [chunk] * 3) == (413, 3)
+    assert [m["content"] for m in client.get("/api/memories", headers=headers).json()] == ["Likes tea"]
+    assert client.get("/api/auth/me", headers=headers).status_code == 200
+
+
+def test_a_body_without_a_length_within_the_limit_reaches_the_route_whole(client):
+    body = json.dumps({"email": "a@example.com", "password": "x" * (LIMIT - 100)}).encode()
+    chunks = [body[n:n + 4096] for n in range(0, len(body), 4096)]
+    assert call("/api/auth/login", {"Content-Type": "application/json"}, chunks) == (401, len(chunks))
 
 
 @pytest.mark.parametrize("length", ["9" * 30, "1x", "-1", " 1048577 "])

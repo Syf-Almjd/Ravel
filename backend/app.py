@@ -167,7 +167,7 @@ app = FastAPI(
     description="Runtime Security Platform for AI Agents",
     version="2.0.0",
     lifespan=lifespan,
-    # A larger body, JSON or upload, is answered 413 before it is read
+    # A larger body, JSON or upload, is answered 413 (see BodyLimit below)
     max_body_size=config.MAX_BODY_BYTES,
     # The API's documentation is served only when the deployment turns it on (RAVEL_API_DOCS=true)
     docs_url="/docs" if config.API_DOCS else None,
@@ -175,26 +175,53 @@ app = FastAPI(
     openapi_url="/openapi.json" if config.API_DOCS else None,
 )
 
-class DeclaredBodyLimit:
-    """Answers 413 to a request whose Content-Length is over the body limit, before any route runs, so that a route
-    that reads no body (a delete, a logout) has no effect either. A body sent without a length is counted as it is
-    read, by max_body_size above."""
+class BodyLimit:
+    """Answers 413 to a request whose body is over the limit before any route runs, so that a route that reads no body
+    (a delete, a logout) has no effect either: at once when its Content-Length is over the limit, and, for a body sent
+    without a length (chunked), as soon as the part read passes it. Such a body is read here, up to the limit, and
+    then handed to the route."""
 
     def __init__(self, app, limit: int):
         self.app = app
         self.limit = limit
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http":
-            for name, value in scope["headers"]:
-                length = value.strip()
-                if name == b"content-length" and (not length.isdigit() or len(length) > 18 or int(length) > self.limit):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        lengths = [value.strip() for name, value in scope["headers"] if name == b"content-length"]
+        if any(not length.isdigit() or len(length) > 18 or int(length) > self.limit for length in lengths):
+            await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
+            return
+        if not lengths:
+            body, message = bytearray(), {"type": "http.request", "more_body": True}
+            while message["type"] == "http.request" and message.get("more_body"):
+                message = await receive()
+                body += message.get("body", b"")
+                if len(body) > self.limit:
                     await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
                     return
+            if message["type"] == "http.request":
+                message = {"type": "http.request", "body": bytes(body), "more_body": False}
+            receive = self.replay(message, receive)
         await self.app(scope, receive, send)
 
+    @staticmethod
+    def replay(first: dict, receive):
+        """A receive that gives `first`, then what `receive` gives."""
+        given = False
 
-app.add_middleware(DeclaredBodyLimit, limit=config.MAX_BODY_BYTES)
+        async def replayed():
+            nonlocal given
+            if given:
+                return await receive()
+            given = True
+            return first
+
+        return replayed
+
+
+app.add_middleware(BodyLimit, limit=config.MAX_BODY_BYTES)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
