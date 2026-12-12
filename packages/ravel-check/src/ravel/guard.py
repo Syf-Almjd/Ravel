@@ -2,7 +2,8 @@
 
 The model files ship inside the package and are read through importlib.resources. A pickle can run code when it is
 loaded, so each file's bytes are hashed first and only those same bytes are loaded, and only when the sha256 is the
-one in ravel/models/__init__.py. Anything else raises ModelIntegrityError: text is never passed unchecked."""
+one in ravel/models/__init__.py. Once loaded, the model must score a text before it is used. Anything else, including a
+hash file that is missing, broken or of the wrong kind, raises ModelIntegrityError: text is never passed unchecked."""
 
 import hashlib
 import io
@@ -16,8 +17,9 @@ from importlib import resources
 MODEL_FILES = ("guard_svm.pkl", "tfidf_vectorizer.pkl")
 try:
     from .models import SHA256
-except Exception:  # the file that records the hashes is missing or damaged: _verified refuses every model file
+except (Exception, SystemExit):  # the file that records the hashes is missing or damaged: _verified refuses every model
     SHA256 = None
+_SHA256_HEX = re.compile("[0-9a-f]{64}")
 _lock = threading.Lock()
 _cache: dict[str, object] = {}
 
@@ -63,12 +65,15 @@ def match_blocklist(text: str) -> list[tuple[BlocklistRule, int, int, str]]:
 
 def _verified(name: str) -> bytes:
     """A model file's bytes, read once, and only if their sha256 is the recorded one."""
-    if not isinstance(SHA256, dict):
+    if type(SHA256) is not dict:  # exactly a dict: a subclass could answer anything
         raise ModelIntegrityError("ravel/models/__init__.py, which records the model files' hashes, is missing or "
                                   "damaged; refusing to load a model that can't be checked")
+    if name in SHA256 and not (type(SHA256[name]) is str and _SHA256_HEX.fullmatch(SHA256[name])):
+        raise ModelIntegrityError(f"{name}: the recorded hash isn't a sha256 hex digest; refusing to load a model that "
+                                  "can't be checked")
     try:
         raw = _read("ravel.models", name)
-    except OSError as e:
+    except Exception as e:  # missing, unreadable, a directory, or a package that isn't one
         raise ModelIntegrityError(f"{name}: the packaged model file can't be read ({e}); refusing to check without it") from e
     want = SHA256.get(name)
     got = hashlib.sha256(raw).hexdigest()
@@ -95,6 +100,18 @@ def _unpickle(name: str, raw: bytes):
             raise ModelIntegrityError(f"{name}: can't be loaded by the installed libraries ({type(e).__name__}: {e}); {hint}") from e
 
 
+def _check_scores(svm, vectorizer) -> None:
+    """Score one text with the loaded objects, so that files of the wrong kind (each other's, or another object whose
+    hash was recorded) are refused here and not met as an AttributeError in the middle of a check."""
+    try:
+        (proba,) = svm.predict_proba(vectorizer.transform([""]))
+        if list(svm.classes_) != [0, 1] or len(proba) != 2:
+            raise TypeError(f"the classes are {list(svm.classes_)!r}, not [0, 1]")
+    except Exception as e:
+        raise ModelIntegrityError(f"the model files load but don't score text ({type(e).__name__}: {e}); "
+                                  "refusing to check with them") from e
+
+
 def model() -> tuple[object, object, str]:
     """(svm, vectorizer, model_sha), loaded once. Both files are verified before either is loaded, and model_sha is
     made from the hashes of the bytes that were loaded."""
@@ -104,6 +121,7 @@ def model() -> tuple[object, object, str]:
             hashes = "".join(hashlib.sha256(raw).hexdigest() for raw in raws.values())
             sha = hashlib.sha256(hashes.encode()).hexdigest()[:16]
             svm, vectorizer = (_unpickle(name, raw) for name, raw in raws.items())
+            _check_scores(svm, vectorizer)
             _cache["model"] = (svm, vectorizer, sha)
         return _cache["model"]  # type: ignore[return-value]
 
