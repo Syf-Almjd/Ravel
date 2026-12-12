@@ -20,9 +20,10 @@ export async function uses(): Promise<void> {
   const spanUtf16: [number, number] | null = verdict.reasons[0]?.spanUtf16 ?? null;
   const items: BatchItem[] = [{ text: "a", policy: { base: "documents", classifier_threshold: 0.3 } }];
   const verdicts: Verdict[] = await ravel.checkBatch(["b", ...items], { direction: "input" });
+  const many: Verdict[] = await ravel.checkMany(["c", ...items], { policy: "documents", maxBatch: 32, maxBodyBytes: undefined });
   const policy: Policy = { classifier: false, base: undefined };
   await ravel.check("text", { requestId: undefined, signal: undefined, policy: undefined });
-  void [blocked, forwarded, safe, span, spanUtf16, verdicts, policy];
+  void [blocked, forwarded, safe, span, spanUtf16, verdicts, many, policy];
 
   // @ts-expect-error a direction is "input" or "output"
   await ravel.check("text", { direction: "sideways" });
@@ -34,4 +35,6 @@ export async function uses(): Promise<void> {
   await ravel.check(42);
   // @ts-expect-error a client needs a base URL
   new RavelClient({ apiKey: "key" });
+  // @ts-expect-error maxBatch is a number
+  await ravel.checkMany(["d"], { maxBatch: "64" });
 }

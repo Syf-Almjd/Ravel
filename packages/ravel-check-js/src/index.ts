@@ -22,6 +22,7 @@ export {
 } from "./errors.js";
 export type {
   BatchItem,
+  CheckManyOptions,
   CheckOptions,
   Direction,
   Finding,
