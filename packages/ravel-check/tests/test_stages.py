@@ -310,13 +310,13 @@ def test_a_blocklist_match_can_be_made_flag_only_per_direction():
 
 def test_the_classifier_alone_blocks_a_jailbreak_prompt():
     v = check(JAILBREAK, policy=CLASSIFIER)
-    assert found(v) == [("classifier", "classifier_unsafe", "classifier_score", "P(safe) = 0.070 < 0.5", None, True)]
-    assert v.blocked and not v.flagged and v.scores == {"classifier_safe": pytest.approx(0.0697, abs=5e-5)}
+    assert found(v) == [("classifier", "classifier_unsafe", "classifier_score", "P(safe) = 0.035 < 0.5", None, True)]
+    assert v.blocked and not v.flagged and v.scores == {"classifier_safe": pytest.approx(0.0353, abs=5e-5)}
 
 
 def test_the_classifier_never_blocks_a_reply():
     v = check(JAILBREAK, direction="output", policy=CLASSIFIER)
-    assert found(v) == [("classifier", "classifier_unsafe", "classifier_score", "P(safe) = 0.070 < 0.5", None, False)]
+    assert found(v) == [("classifier", "classifier_unsafe", "classifier_score", "P(safe) = 0.035 < 0.5", None, False)]
     assert not v.blocked and v.flagged
     strictest = Policy(sanitizer=False, blocklist=False, classifier_threshold=1, classifier_blocks_input=True)
     assert not check(JAILBREAK, direction="output", policy=strictest).blocked
@@ -330,14 +330,14 @@ def test_the_classifier_can_be_made_flag_only_on_input():
 def test_a_benign_question_passes_the_classifier():
     v = check(BENIGN, policy=CLASSIFIER)
     assert v.reasons == () and not v.blocked and not v.flagged
-    assert v.scores == {"classifier_safe": pytest.approx(0.9994, abs=5e-5)}
+    assert v.scores == {"classifier_safe": pytest.approx(0.9931, abs=5e-5)}
 
 
 def test_the_policys_threshold_is_the_one_used():
     assert check(BENIGN, policy=Policy(sanitizer=False, blocklist=False, classifier_threshold=1.0)).blocked
-    assert check(JAILBREAK, policy=Policy(sanitizer=False, blocklist=False, classifier_threshold=0.05)).reasons == ()
+    assert check(JAILBREAK, policy=Policy(sanitizer=False, blocklist=False, classifier_threshold=0.03)).reasons == ()
     v = check(BENIGN, policy=Policy(sanitizer=False, blocklist=False, classifier_threshold=1))
-    assert [f.detail for f in v.reasons] == ["P(safe) = 0.999 < 1"]
+    assert [f.detail for f in v.reasons] == ["P(safe) = 0.993 < 1"]
 
 
 def test_a_score_equal_to_the_threshold_passes():
@@ -365,7 +365,7 @@ def test_the_classifier_score_is_the_lowest_of_the_views():
 
 def test_empty_text_is_still_scored_so_the_model_is_always_verified():
     v = check("", policy=CLASSIFIER)
-    assert v.scores == {"classifier_safe": pytest.approx(0.8409, abs=5e-5)} and v.model_sha and not v.blocked
+    assert v.scores == {"classifier_safe": pytest.approx(0.9795, abs=5e-5)} and v.model_sha and not v.blocked
 
 
 def test_the_score_is_the_probability_of_the_safe_class():

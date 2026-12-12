@@ -8,7 +8,7 @@ The settings are chosen by 5-fold cross-validation on the training split, groupe
 below, by balanced accuracy (the mean of recall and of the share of ordinary texts passed) at the default threshold.
 Every random choice uses data.SEED. The out folder gets the two model files, the __init__.py that records their
 hashes, and training.json (the grid's scores and the choice). Then run evaluate.py to compare it with the packaged
-model; only evaluate.py --ship puts it in the package.
+model; only evaluate.py puts it in the package (--ship, or --override with the reason).
 
 The vectorizer's pickle is not byte-reproducible (scikit-learn stores a memory address in it), so its hash differs on
 each run even when the vocabulary and the weights are the same."""
@@ -23,19 +23,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import data  # noqa: E402
-
-# The hash file the package reads; its docstring says where the model comes from.
-HASHES_SOURCE = '''"""The packaged classifier. packages/ravel-check/training/train.py writes the two model files and this file, and
-training/evaluate.py --ship copies them here; don't edit it.
-
-A pickle can run code when it is loaded, so guard.py loads a model file only when its sha256 is the one written here.
-The hashes are in code, not in a data file beside the models, so swapping a model means changing the package's code."""
-
-SHA256 = {{
-    "guard_svm.pkl": "{svm}",
-    "tfidf_vectorizer.pkl": "{vectorizer}",
-}}
-'''
+from evaluate import HASHES_SOURCE  # noqa: E402
 
 GRID = [
     {"features": "words", "C": c} for c in (0.1, 0.3, 1.0, 3.0)

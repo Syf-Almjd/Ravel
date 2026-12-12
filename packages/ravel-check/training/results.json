@@ -377,8 +377,8 @@
    }
   }
  },
- "shipped": "before",
- "decision": "**The retrained model is not shipped: the package keeps 0.1.0's model.** On the held-out split its false-positive rate is 2.8% against 78.1%, and its recall 85.9% against 88.7%; the rule was to ship it only if it was better on both.",
+ "shipped": "after",
+ "decision": "**The retrained model is not better on both, so the rule set before the comparison would keep 0.1.0's model.** On the held-out split its false-positive rate is 2.8% against 78.1%, and its recall 85.9% against 88.7%; the rule was to ship it only if it was better on both.",
  "training": {
   "family": "TfidfVectorizer + CalibratedClassifierCV(LinearSVC, class_weight='balanced', sigmoid)",
   "scikit_learn": "1.9.1",
@@ -432,5 +432,6 @@
    "C": 0.3,
    "balanced_accuracy": 0.9104
   }
- }
+ },
+ "override": "**It is shipped all the same, by the maintainer's decision after reading these numbers once.** The 95% intervals of the two recalls overlap (85.9 to 91.0 and 82.9 to 88.5), while the false-positive rate falls from 78.1% to 2.8%: a classifier that objects to 78% of ordinary text cannot be used to check prompts, documents or replies. The cost is real: it catches 69.3% of the in-the-wild jailbreaks where 0.1.0's model caught 98.8%. Nothing was tuned on the held-out split, and it was not read again."
 }
