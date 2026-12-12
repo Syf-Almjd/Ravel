@@ -40,10 +40,10 @@ server = [
 ravel-security = "ravel.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/Syf-Almjd/ravel"
-Documentation = "https://github.com/Syf-Almjd/ravel/blob/main/docs/engine.md"
-Source = "https://github.com/Syf-Almjd/ravel/tree/main/packages/ravel-check"
-Issues = "https://github.com/Syf-Almjd/ravel/issues"
+Homepage = "https://github.com/Syf-Almjd/Ravel"
+Documentation = "https://github.com/Syf-Almjd/Ravel/blob/main/docs/engine.md"
+Source = "https://github.com/Syf-Almjd/Ravel/tree/main/packages/ravel-check"
+Issues = "https://github.com/Syf-Almjd/Ravel/issues"
 
 [build-system]
 requires = ["hatchling>=1.27"]

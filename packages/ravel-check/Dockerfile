@@ -23,7 +23,7 @@ RUN /venv/bin/python -m compileall -q -j 0 --invalidation-mode unchecked-hash /v
 FROM python:${PYTHON}-slim
 LABEL org.opencontainers.image.title="ravel-security" \
       org.opencontainers.image.description="Ravel's input and output checks for LLM apps, as an HTTP server" \
-      org.opencontainers.image.source="https://github.com/Syf-Almjd/ravel" \
+      org.opencontainers.image.source="https://github.com/Syf-Almjd/Ravel" \
       org.opencontainers.image.licenses="MIT"
 COPY --from=build /venv /venv
 # The server runs as a user with no home, no shell and no write access to the code or the model files.

@@ -183,7 +183,7 @@ jobs:
           - TypeScript: \`npm install ravel-security@$VERSION\`
           - The server image: \`docker pull ghcr.io/syf-almjd/ravel-security:$VERSION\`
 
-          How to use it: [docs/engine.md](https://github.com/Syf-Almjd/ravel/blob/$GITHUB_REF_NAME/docs/engine.md).
+          How to use it: [docs/engine.md](https://github.com/Syf-Almjd/Ravel/blob/$GITHUB_REF_NAME/docs/engine.md).
           \`SHA256SUMS\` holds the SHA-256 of each file below.
           EOF
           gh release create "$GITHUB_REF_NAME" assets/* --verify-tag \
