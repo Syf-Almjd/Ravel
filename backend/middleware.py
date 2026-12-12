@@ -137,8 +137,8 @@ def _drop_old_keys(store: dict[str, list[float]], window: float, now: float):
 # After 5 of them, the next attempt on the account has to wait 1 second after the last failure, and the wait
 # doubles with each new failure, up to 5 minutes. An address with no failed login on the account in those
 # 15 minutes does not wait, so failures from elsewhere don't keep the owner out, unless the account has had
-# 20 or more failed logins in that time; even then a browser that has logged in to the account before
-# (it has the account's device cookie) does not wait, unless its own address has failed on the account.
+# 20 or more failed logins in that time. A browser that has logged in to the account before (it has the account's
+# device cookie) waits from 100 failed logins instead of 20, and like any other when its own address has failed.
 # An attempt counts as a failed login from the moment it starts until its password is found correct, so attempts
 # made at the same time each see the others.
 
@@ -146,6 +146,7 @@ LOGIN_FAILURE_WINDOW = 900   # Seconds a failed login is remembered
 LOGIN_FREE_FAILURES = 5      # Failed logins on an account before an attempt has to wait
 LOGIN_MAX_WAIT = 300         # The longest wait, in seconds
 LOGIN_ATTACK_FAILURES = 20   # From this many failed logins on an account, every address waits
+LOGIN_DEVICE_ATTACK_FAILURES = 100  # From this many, a browser with the account's device cookie waits too
 _failed_logins: dict[str, list[float]] = {}  # "account:<hash>" and "account:<hash>|<address>" → failure times
 
 
@@ -168,7 +169,7 @@ def check_login_wait(account: str, address: str, known_device: bool = False):
         failures = _recent_failures(key, now)
         if len(failures) < LOGIN_FREE_FAILURES:
             return
-        under_attack = len(failures) >= LOGIN_ATTACK_FAILURES and not known_device
+        under_attack = len(failures) >= (LOGIN_DEVICE_ATTACK_FAILURES if known_device else LOGIN_ATTACK_FAILURES)
         if not under_attack and not _recent_failures(f"{key}|{address}", now):
             return
         wait = min(2 ** (len(failures) - LOGIN_FREE_FAILURES), LOGIN_MAX_WAIT)
@@ -216,8 +217,8 @@ def login_succeeded(account: str, address: str, started: float):
 # ─── Device cookie ───────────────────────────────────────────
 # A login gives the browser a cookie that says it has logged in to this account: the account's id, when it was
 # given, and an HMAC of both and of the account's password hash, made with the server's secret, so that setting a
-# new password ends every cookie given before it. It is HttpOnly and SameSite=Strict, sent only to /api/auth, and
-# kept for a year.
+# new password ends every cookie given before it. It is HttpOnly and SameSite=Strict, sent only to /api/auth, kept
+# for a year, and cleared at logout.
 
 DEVICE_COOKIE = "ravel_device"
 DEVICE_COOKIE_PATH = "/api/auth"
@@ -229,13 +230,20 @@ def _device_mac(user: User, issued: int) -> str:
     return hmac.new(JWT_SECRET.encode(), message.encode(), hashlib.sha256).hexdigest()
 
 
+def _device_cookie_options(request: Request) -> dict:
+    """Secure when the request came over HTTPS."""
+    return {"path": DEVICE_COOKIE_PATH, "httponly": True, "samesite": "strict", "secure": request.url.scheme == "https"}
+
+
 def give_device_cookie(response: Response, request: Request, user: User):
-    """Give the browser the device cookie of this account; Secure when the request came over HTTPS."""
+    """Give the browser the device cookie of this account."""
     issued = int(time.time())
-    response.set_cookie(
-        DEVICE_COOKIE, f"{user.id}.{issued}.{_device_mac(user, issued)}", max_age=DEVICE_MAX_AGE,
-        path=DEVICE_COOKIE_PATH, httponly=True, samesite="strict", secure=request.url.scheme == "https",
-    )
+    value = f"{user.id}.{issued}.{_device_mac(user, issued)}"
+    response.set_cookie(DEVICE_COOKIE, value, max_age=DEVICE_MAX_AGE, **_device_cookie_options(request))
+
+
+def clear_device_cookie(response: Response, request: Request):
+    response.delete_cookie(DEVICE_COOKIE, **_device_cookie_options(request))
 
 
 def known_device(request: Request, user: User) -> bool:
