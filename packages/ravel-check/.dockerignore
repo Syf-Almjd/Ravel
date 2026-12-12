@@ -1,0 +1,11 @@
+# The image is built from pyproject.toml, README.md, LICENSE and src/ only (see Dockerfile).
+tests
+scripts
+dist
+build
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.venv
+**/.env*
