@@ -40,9 +40,21 @@ def test_the_packaged_model_is_the_one_the_results_say_was_shipped():
     assert check("hello").model_sha == shipped["model_sha"]
 
 
-def test_the_ship_rule_was_applied():
-    ship, decision = evaluate.decide(RESULTS["before"], RESULTS["after"])
-    assert RESULTS["shipped"] == ("after" if ship else "before") and RESULTS["decision"] == decision
+def test_the_ship_rule_was_applied_or_the_reason_for_overriding_it_is_recorded():
+    better, decision = evaluate.decide(RESULTS["before"], RESULTS["after"])
+    assert RESULTS["decision"] == decision
+    if better:
+        assert RESULTS["shipped"] == "after" and "override" not in RESULTS
+    else:
+        assert RESULTS["shipped"] == ("after" if RESULTS.get("override") else "before")
+
+
+def test_the_packaged_hash_file_is_the_one_the_training_scripts_write():
+    from ravel import guard
+
+    hashes = guard.SHA256
+    assert (ROOT / "src" / "ravel" / "models" / "__init__.py").read_text(encoding="utf-8") == evaluate.HASHES_SOURCE.format(
+        svm=hashes["guard_svm.pkl"], vectorizer=hashes["tfidf_vectorizer.pkl"])
 
 
 def test_the_written_set_and_the_40_texts_give_the_recorded_numbers_with_the_packaged_model():

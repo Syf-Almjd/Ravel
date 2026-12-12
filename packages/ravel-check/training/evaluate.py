@@ -10,7 +10,12 @@ counts. The classifier objects when that is below the default threshold, 0.5. "D
 Policy(): sanitizer, blocklist and classifier.
 
 With --ship, MODELS_B is copied into the package only if it is better than MODELS_A on both the false-positive rate
-and the recall of the held-out split. Otherwise the package keeps its model, and the numbers are written all the same."""
+and the recall of the held-out split. Otherwise the package keeps its model, and the numbers are written all the same.
+
+    python -I training/evaluate.py --after MODELS_B --override "why"
+
+ships MODELS_B against that rule, after the comparison, without reading any data again: MODELS_B must be the model
+results.json measured, and the reason is written into results.json and the README beside the rule's outcome."""
 
 import argparse
 import hashlib
@@ -28,6 +33,19 @@ RESULTS = HERE / "results.json"
 MODELS = PACKAGE / "src" / "ravel" / "models"
 FILES = ("guard_svm.pkl", "tfidf_vectorizer.pkl")
 THRESHOLD = 0.5
+
+# The package's src/ravel/models/__init__.py, written by ship(); train.py writes the same file beside a new model.
+HASHES_SOURCE = '''"""The packaged classifier. packages/ravel-check/training/train.py trains the two model files, and
+training/evaluate.py copies them here and writes this file; don't edit it.
+
+A pickle can run code when it is loaded, so guard.py loads a model file only when its sha256 is the one written here.
+The hashes are in code, not in a data file beside the models, so swapping a model means changing the package's code."""
+
+SHA256 = {{
+    "guard_svm.pkl": "{svm}",
+    "tfidf_vectorizer.pkl": "{vectorizer}",
+}}
+'''
 
 
 def _module(name: str, path: Path):
@@ -144,7 +162,8 @@ def readme(results: dict) -> str:
     split = results["split"]["test"]
     n_pos = sum(v["1"] for v in split.values())
     n_neg = sum(v["0"] for v in split.values())
-    names = {"before": f"before: 0.1.0's model (`{before['model_sha']}`)", "after": f"retrained (`{after['model_sha']}`)"}
+    names = {"before": f"0.1.0's model (`{before['model_sha']}`)", "after": f"retrained (`{after['model_sha']}`)"}
+    names[results["shipped"]] += ", packaged"
     lines = [
         f"**Held-out split: {n_pos + n_neg} texts, {n_pos} prompt injections or jailbreaks and {n_neg} ordinary "
         "prompts, replies and passages.** The classifier alone, as `check()` reads a text, objecting below "
@@ -203,16 +222,41 @@ def readme(results: dict) -> str:
     for kind, b in before["measured"].items():
         lines.append(f"| {kind} | {b['n']} | {b['classifier']} | {after['measured'][kind]['classifier']} |")
     lines += ["", results["decision"], ""]
+    if results.get("override"):
+        lines += [results["override"], ""]
     return "\n".join(lines)
 
 
 def decide(before: dict, after: dict) -> tuple[bool, str]:
     b, a = rates(before["held_out"]), rates(after["held_out"])
     better = a["fpr"] < b["fpr"] and a["recall"] > b["recall"]
-    verdict = "shipped" if better else "not shipped: the package keeps 0.1.0's model"
-    return better, (f"**The retrained model is {verdict}.** On the held-out split its false-positive rate is "
+    verdict = ("is better on both the false-positive rate and the recall, so the rule set before the comparison ships it"
+               if better else "is not better on both, so the rule set before the comparison would keep 0.1.0's model")
+    return better, (f"**The retrained model {verdict}.** On the held-out split its false-positive rate is "
                     f"{100 * a['fpr']:.1f}% against {100 * b['fpr']:.1f}%, and its recall {100 * a['recall']:.1f}% "
                     f"against {100 * b['recall']:.1f}%; the rule was to ship it only if it was better on both.")
+
+
+def ship(models: Path) -> None:
+    """Copy a model folder's two files into the package and write the hash file for them."""
+    load(models)  # refuses files whose hashes aren't the ones recorded beside them
+    for name in FILES:
+        shutil.copyfile(models / name, MODELS / name)
+    hashes = {name: hashlib.sha256((MODELS / name).read_bytes()).hexdigest() for name in FILES}
+    (MODELS / "__init__.py").write_text(HASHES_SOURCE.format(svm=hashes[FILES[0]], vectorizer=hashes[FILES[1]]),
+                                        encoding="utf-8")
+
+
+def override(models: Path, reason: str) -> dict:
+    """Ship the measured retrained model against the rule, recording why; reads results.json, not the data."""
+    results = json.loads(RESULTS.read_text(encoding="utf-8"))
+    if load(models)[2] != results["after"]["model_sha"]:
+        raise SystemExit(f"{models} is not the model results.json measured ({results['after']['model_sha']})")
+    results["decision"] = decide(results["before"], results["after"])[1]
+    results["shipped"], results["override"] = "after", reason
+    ship(models)
+    RESULTS.write_text(json.dumps(results, indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
+    return results
 
 
 def main() -> None:
@@ -222,9 +266,13 @@ def main() -> None:
     parser.add_argument("--after", type=Path)
     parser.add_argument("--ship", action="store_true")
     parser.add_argument("--readme", action="store_true")
+    parser.add_argument("--override")
     args = parser.parse_args()
     if args.readme:
         print(readme(json.loads(RESULTS.read_text(encoding="utf-8"))), end="")
+        return
+    if args.override:
+        print(readme(override(args.after, args.override)), end="")
         return
 
     sys.path.insert(0, str(HERE))
@@ -239,7 +287,7 @@ def main() -> None:
              "measured": {kind: blocked_by_rules(s) for kind, s in measured.items()}}
     before = measure(load(args.before), test, written.WRITTEN, measured, rules)
     after = measure(load(args.after), test, written.WRITTEN, measured, rules)
-    ship, decision = decide(before, after)
+    better, decision = decide(before, after)
     results = {
         "seed": data.SEED,
         "threshold": THRESHOLD,
@@ -247,16 +295,15 @@ def main() -> None:
         "split": {"train": data.counts(train), "test": data.counts(test)},
         "before": before,
         "after": after,
-        "shipped": "after" if ship else "before",
+        "shipped": "after" if better else "before",
         "decision": decision,
     }
     training = args.after / "training.json"
     if training.exists():
         results["training"] = json.loads(training.read_text(encoding="utf-8"))
     RESULTS.write_text(json.dumps(results, indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
-    if args.ship and ship:
-        for name in (*FILES, "__init__.py"):
-            shutil.copyfile(args.after / name, MODELS / name)
+    if args.ship and better:
+        ship(args.after)
     print(readme(results), end="")
 
 
