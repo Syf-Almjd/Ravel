@@ -4,7 +4,7 @@ so a misspelt policy field is never ignored without a word."""
 import dataclasses
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, StrictBool, StrictInt, StrictStr, Tag
 
 from .. import Policy, Verdict
 
@@ -46,6 +46,26 @@ class PolicyIn(_Strict):
         return dataclasses.replace(PRESETS[self.base], **changes)
 
 
+def _policy_form(value: object) -> str | None:
+    return "preset" if isinstance(value, str) else "object" if isinstance(value, (dict, PolicyIn)) else None
+
+
+# A policy is read in the one form its JSON type says, so an error names that form's field only.
+POLICY_FORMS = ("preset", "object")
+PolicyField = Annotated[
+    Annotated[Preset, Tag("preset")] | Annotated[PolicyIn, Tag("object")],
+    Discriminator(_policy_form, custom_error_type="policy_type",
+                  custom_error_message="a preset's name (default, documents) or a policy object"),
+]
+
+
+def field_name(loc: tuple) -> str:
+    """A field's path as a client wrote it, e.g. items.0.policy.max_words: without the tag pydantic adds to say which
+    form of the policy it read."""
+    parts = [str(part) for i, part in enumerate(loc) if not (i and loc[i - 1] == "policy" and part in POLICY_FORMS)]
+    return ".".join(parts) or "body"
+
+
 def to_policy(policy: "Preset | PolicyIn | None") -> Policy:
     if policy is None:
         return PRESETS["default"]
@@ -57,7 +77,7 @@ def to_policy(policy: "Preset | PolicyIn | None") -> Policy:
 class CheckIn(_Strict):
     text: StrictStr = Field(description="the text to check; at most RAVEL_MAX_TEXT_BYTES as UTF-8")
     direction: Direction = Field("input", description="input: a prompt or a document; output: a model's reply")
-    policy: Preset | PolicyIn | None = Field(None, description="a preset's name, or a policy object; default: default")
+    policy: PolicyField | None = Field(None, description="a preset's name, or a policy object; default: default")
 
 
 class BatchIn(_Strict):
@@ -69,7 +89,8 @@ class FindingOut(BaseModel):
     code: str
     category: str = Field(description="what to decide on: injection, size, hidden_characters, a blocklist category, ...")
     detail: str
-    span: tuple[int, int] | None = Field(description="[start, end) in sanitized_text, when there is one")
+    span: tuple[int, int] | None = Field(description="[start, end) in sanitized_text, counted in Unicode code points "
+                                                     "(not UTF-16 units), when there is one")
     blocks: bool
 
 
@@ -104,8 +125,8 @@ class VersionOut(_Out):
 
 class ErrorBody(BaseModel):
     code: str = Field(description="unauthorized, invalid_request, unsupported_media_type, body_too_large, "
-                                  "text_too_large, batch_too_large, not_found, method_not_allowed, starting, "
-                                  "overloaded, timeout, internal")
+                                  "text_too_large, batch_too_large, body_timeout, not_found, method_not_allowed, "
+                                  "starting, overloaded, timeout, internal")
     message: str
     request_id: str
     details: list[dict[str, str]] | None = Field(None, description="for invalid_request: each field and what is wrong")
