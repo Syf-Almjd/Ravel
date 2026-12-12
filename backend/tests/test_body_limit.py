@@ -14,7 +14,7 @@ import config
 LIMIT = config.MAX_BODY_BYTES
 
 
-def call(path, headers, chunks):
+def call(path, headers, chunks, method="POST"):
     """Send one request straight to the application. Returns the status and how many body chunks it read."""
     read = []
     pending = list(chunks)
@@ -31,7 +31,7 @@ def call(path, headers, chunks):
         sent.append(message)
 
     scope = {
-        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
         "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
         "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
         "client": ("127.0.0.1", 1234), "server": ("testserver", 80),
@@ -75,6 +75,26 @@ def test_a_body_without_a_length_is_refused_once_it_passes_the_limit(client):
     status, read = call("/api/auth/login", {"Content-Type": "application/json"}, [b"{", chunk, chunk, chunk, chunk])
     assert status == 413
     assert read == 3  # the third chunk took the body over the limit, and nothing after it was read
+
+
+def test_a_route_that_reads_no_body_does_not_run_when_the_declared_body_is_over_the_limit(client, regular_user):
+    _, headers = regular_user
+    memory = client.post("/api/memories", json={"memory_type": "fact", "content": "Likes tea"}, headers=headers)
+    over = {**headers, "Content-Length": str(LIMIT + 1)}
+    assert call(f"/api/memories/{memory.json()['id']}", over, [b""], "DELETE") == (413, 0)
+    assert call("/api/auth/logout", over, [b""]) == (413, 0)
+    assert [m["content"] for m in client.get("/api/memories", headers=headers).json()] == ["Likes tea"]
+    assert client.get("/api/auth/me", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize("length", ["9" * 30, "1x", "-1", " 1048577 "])
+def test_a_declared_length_that_is_not_a_whole_number_within_the_limit_is_refused(client, length):
+    assert call("/api/auth/login", {"Content-Length": length}, [b""]) == (413, 0)
+
+
+def test_a_declared_length_within_the_limit_reaches_the_route(client, regular_user):
+    _, headers = regular_user
+    assert call("/api/auth/me", {**headers, "Content-Length": str(LIMIT)}, [b""], "GET")[0] == 200
 
 
 @pytest.mark.parametrize("value", ["1", "4096", "1048576"])
