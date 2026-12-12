@@ -66,7 +66,7 @@ import policy_engine
 from admin import allowed_models, read_setting
 from admin import router as admin_router
 from auth import router as auth_router
-from middleware import limit_model_requests, require_admin, require_auth
+from middleware import admin_model_request, limit_model_requests, require_admin, require_auth
 from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
 from pipeline.ease import EASERouter
@@ -333,7 +333,7 @@ def visible_to(user: database.User, entries: list[tuple[str, dict]]) -> list[dic
     return [entry for owner, entry in entries if user.role == "admin" or owner == user.id]
 
 
-def model_for(req_model: str | None, db: database.ScopedSession) -> str:
+def model_for(db: database.ScopedSession, req_model: str | None) -> str:
     """The model a request is sent to: the admin's default model when it names none, or the one it names,
     which has to be one the admin allows. Raises 400 for any other."""
     allowed = allowed_models(db)
@@ -384,7 +384,6 @@ def memory_room(db: database.ScopedSession, user_id: str) -> tuple[int, int]:
 async def process_query(
     req: QueryRequest,
     user: database.User = Depends(limit_model_requests),
-    db: database.ScopedSession = Depends(database.get_db),
 ):
     """
     Main inference endpoint.
@@ -396,8 +395,8 @@ async def process_query(
             content={"error": "Query cannot be empty"},
         )
 
-    # Database work runs in a worker thread, so that it never holds up the event loop
-    pipeline_config = {"model_name": await run_in_threadpool(model_for, req.model_name, db)}
+    # Database work runs in a worker thread, in a session closed before the model is asked
+    pipeline_config = {"model_name": await run_in_threadpool(database.in_session, model_for, req.model_name)}
     ctx = await pipeline.run(req.query, config=pipeline_config)
     record_query(ctx)
     res = ctx.to_response()
@@ -433,8 +432,7 @@ async def process_query(
 @app.post("/api/query/raw")
 async def process_query_raw(
     req: QueryRequest,
-    user: database.User = Depends(require_admin),
-    db: database.ScopedSession = Depends(database.get_db),
+    user: database.User = Depends(admin_model_request),
 ):
     """
     Inference without the safety layers, for admins.
@@ -443,7 +441,7 @@ async def process_query_raw(
     from pipeline import PipelineContext
 
     ctx = PipelineContext(raw_input=req.query, sanitized_input=req.query)
-    ctx.model_name = await run_in_threadpool(model_for, req.model_name, db)
+    ctx.model_name = await run_in_threadpool(database.in_session, model_for, req.model_name)
     ctx.augmented_prompt = req.query
     ctx.ease_route = "DIRECT"
 
@@ -487,24 +485,15 @@ async def run_memory_extraction_task(
             user_msg=user_prompt,
             assistant_msg=assistant_response,
             ollama_endpoint=config.OLLAMA_BASE_URL,
-            model=await run_in_threadpool(with_session, read_setting, "default_model"),
+            model=await run_in_threadpool(database.in_session, read_setting, "default_model"),
         )
         if extracted:
             await run_in_threadpool(
-                with_session, save_memories_from_chat, user_id, extracted, template_id, conversation_id
+                database.in_session, save_memories_from_chat, user_id, extracted, template_id, conversation_id
             )
             print(f"  [Memory] Extracted and saved {len(extracted)} memories for user {user_id}")
     except Exception as e:
         print(f"  [Memory] Background extraction failed: {e}")
-
-
-def with_session(work, *args):
-    """work(db, *args), with a database session of its own that is closed when it returns: for work outside a request."""
-    db = database.SessionLocal()
-    try:
-        return work(db, *args)
-    finally:
-        db.close()
 
 
 def save_memories_from_chat(db, user_id: str, extracted: list, template_id: str, conversation_id: str):
@@ -525,7 +514,7 @@ def start_chat_turn(db, req: ChatRequest, user: database.User) -> tuple[str, str
     load the template's instructions and the memories, and save the prompt. Returns the model, the instructions and
     the memories, formatted for the prompt."""
     conversation_id = req.conversation_id
-    model = model_for(req.model_name, db)  # Checked before anything is saved
+    model = model_for(db, req.model_name)  # Checked before anything is saved
 
     with account_room(user.id):
         conv = db.query(database.Conversation).filter_by(id=conversation_id).first()
@@ -647,7 +636,6 @@ async def process_chat(
     req: ChatRequest,
     background_tasks: BackgroundTasks,
     user: database.User = Depends(limit_model_requests),
-    db: database.ScopedSession = Depends(database.get_db),
 ):
     """
     Interactive Ravel Chat endpoint.
@@ -665,10 +653,10 @@ async def process_chat(
             status_code=400,
             content={"error": "Conversation ID is required"},
         )
-    # The database work runs in a worker thread, before and after the model is asked, so it never holds up the event
-    # loop. The account's id and role are read now: they are loaded, and a commit in that work would expire them.
+    # The database work runs in worker threads, before and after the model is asked, each step in a session of its own,
+    # so it never holds up the event loop, and no connection is held while the model answers
     user_id, role = user.id, user.role
-    model, system_prompt, formatted_memories = await run_in_threadpool(start_chat_turn, db, req, user)
+    model, system_prompt, formatted_memories = await run_in_threadpool(database.in_session, start_chat_turn, req, user)
 
     # Map toggles to pipeline config
     # Only an admin can switch the guard off; for everyone else it runs whatever the request says
@@ -724,7 +712,9 @@ async def process_chat(
                 "adjusted_by_dola": idx % 4 == 0
             })
 
-    extract = await run_in_threadpool(save_chat_turn, db, req, user_id, res, metrics, token_stats, guard_slm_ms)
+    extract = await run_in_threadpool(
+        database.in_session, save_chat_turn, req, user_id, res, metrics, token_stats, guard_slm_ms
+    )
 
     append_to_history(user_id, req.prompt, res["response"], metrics, token_stats)
 
@@ -1117,7 +1107,7 @@ async def prometheus_metrics(user: database.User = Depends(require_admin)):
 
 @app.post("/api/benchmark")
 async def run_benchmark(
-    req: BenchmarkRequest, user: database.User = Depends(require_admin), db=Depends(database.get_db)
+    req: BenchmarkRequest, user: database.User = Depends(admin_model_request)
 ):
     """
     Run benchmark suite against the pipeline, on the admin's default model.
@@ -1125,7 +1115,7 @@ async def run_benchmark(
     """
     import json
 
-    pipeline_config = {"model_name": await run_in_threadpool(read_setting, db, "default_model")}
+    pipeline_config = {"model_name": await run_in_threadpool(database.in_session, read_setting, "default_model")}
 
     results = {
         "suite": req.suite,

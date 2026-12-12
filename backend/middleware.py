@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session as DBSession
 
 import config
 from database import Session as SessionModel
-from database import User, get_db
+from database import User, get_db, in_session
 
 # ─── JWT Configuration ───────────────────────────────────────
 # JWT tokens are how we keep users logged in without storing passwords in cookies.
@@ -327,7 +327,37 @@ def require_admin(
     return user
 
 
-def limit_model_requests(user: User = Depends(require_auth)) -> User:
+def require_auth_briefly(request: Request) -> User:
+    """require_auth, in a database session of its own that is closed before the route runs, so that a route that waits
+    on the model holds no database connection, nor a place among get_db's, while it waits. The User comes back with
+    its columns loaded."""
+    return in_session(lambda db: require_auth(request, db))
+
+
+MAX_MODEL_REQUESTS = 20  # Requests that wait on the model at once; another is answered 503, with Retry-After
+_model_requests = 0
+
+
+async def model_place():
+    """FastAPI dependency for a route that asks the model: one of MAX_MODEL_REQUESTS places, held until the request
+    ends, so that requests for the model can't take every worker and connection from the others. Runs on the event
+    loop, so the count needs no lock."""
+    global _model_requests
+    if _model_requests >= MAX_MODEL_REQUESTS:
+        raise HTTPException(503, "The model is busy. Try again in a few seconds.", headers={"Retry-After": "5"})
+    _model_requests += 1
+    try:
+        yield
+    finally:
+        _model_requests -= 1
+
+
+def admin_model_request(_place=Depends(model_place), user: User = Depends(require_auth_briefly)) -> User:
+    """FastAPI dependency for a route that asks the model, for admins only."""
+    return require_admin(user)
+
+
+def limit_model_requests(_place=Depends(model_place), user: User = Depends(require_auth_briefly)) -> User:
     """FastAPI dependency for a route that sends a prompt to the model.
     Returns the authenticated User, or raises 429 once a user who is not an admin has sent the limit for the window."""
     if user.role != "admin":

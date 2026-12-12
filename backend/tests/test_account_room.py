@@ -81,7 +81,7 @@ def test_chats_that_each_start_a_conversation_together_start_no_more_than_the_li
 
     def chat(n):
         request = app_module.ChatRequest(prompt="Hello", conversation_id=f"conv_room_{n}")
-        return app_module.with_session(app_module.start_chat_turn, request, user)
+        return database.in_session(app_module.start_chat_turn, request, user)
 
     results = together(chat)
     refused = [r for r in results if isinstance(r, HTTPException)]
@@ -92,7 +92,7 @@ def test_chats_that_each_start_a_conversation_together_start_no_more_than_the_li
 def test_imports_made_together_keep_no_more_than_the_limit(app_module, file_db):
     def import_three(n):
         markdown = "### Facts\n" + "".join(f"- Fact {n}-{k}\n" for k in range(3))
-        return app_module.with_session(app_module.import_memories_file, USER, markdown)
+        return database.in_session(app_module.import_memories_file, USER, markdown)
 
     results = together(import_three)
     assert sum(results) == ROOM
@@ -102,7 +102,7 @@ def test_imports_made_together_keep_no_more_than_the_limit(app_module, file_db):
 def test_memories_taken_from_chats_together_keep_no_more_than_the_limit(app_module, file_db):
     def save_three(n):
         extracted = [{"type": "fact", "content": f"Works on project {n}-{k}"} for k in range(3)]
-        app_module.with_session(app_module.save_memories_from_chat, USER, extracted, None, None)
+        database.in_session(app_module.save_memories_from_chat, USER, extracted, None, None)
 
     assert together(save_three) == [None] * THREADS
     assert count(file_db, database.Memory) == ROOM
