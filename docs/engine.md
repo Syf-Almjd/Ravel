@@ -15,10 +15,10 @@ A coding agent adding the engine to a TypeScript app should follow [for-agents.m
 **Before the first release is published**, install from GitHub. Use a tag or a commit in place of `<ref>`:
 
 ```bash
-pip install "ravel-security[server] @ git+https://github.com/Syf-Almjd/ravel@<ref>#subdirectory=packages/ravel-check"
-docker build -t ravel-security "https://github.com/Syf-Almjd/ravel.git#<ref>:packages/ravel-check"
+pip install "ravel-security[server] @ git+https://github.com/Syf-Almjd/Ravel@<ref>#subdirectory=packages/ravel-check"
+docker build -t ravel-security "https://github.com/Syf-Almjd/Ravel.git#<ref>:packages/ravel-check"
 # The TypeScript client: build its package from a clone, then install the .tgz file in your app
-git clone https://github.com/Syf-Almjd/ravel && cd ravel/packages/ravel-check-js && npm ci && npm pack
+git clone https://github.com/Syf-Almjd/Ravel ravel && cd ravel/packages/ravel-check-js && npm ci && npm pack
 ```
 
 ## What it checks, and what it does not

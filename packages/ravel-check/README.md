@@ -260,11 +260,11 @@ pip install "ravel-security[server]"
 RAVEL_API_KEY="$(openssl rand -hex 32)" ravel-security serve      # http://127.0.0.1:8080
 ```
 
-`POST /v1/check` takes `{"text", "direction", "policy"}` and answers the verdict above as JSON, field for field. `POST /v1/check/batch` takes up to 64 texts. `GET /v1/health` answers 200 once the classifier is loaded, and `GET /openapi.json` serves the schema, which is also in [`openapi.json`](https://github.com/Syf-Almjd/ravel/blob/main/packages/ravel-check/openapi.json).
+`POST /v1/check` takes `{"text", "direction", "policy"}` and answers the verdict above as JSON, field for field. `POST /v1/check/batch` takes up to 64 texts. `GET /v1/health` answers 200 once the classifier is loaded, and `GET /openapi.json` serves the schema, which is also in [`openapi.json`](https://github.com/Syf-Almjd/Ravel/blob/main/packages/ravel-check/openapi.json).
 
 A policy is either a preset, `"default"` or `"documents"` (the policy above), or an object of the fields of `Policy`. The server is in `ravel/server/`, and the library never imports it.
 
-Its settings, its limits, the API key, its log (which never holds a text), the Docker image, the TypeScript client and measured latency are in [docs/engine.md](https://github.com/Syf-Almjd/ravel/blob/main/docs/engine.md). `Dockerfile` here builds the image.
+Its settings, its limits, the API key, its log (which never holds a text), the Docker image, the TypeScript client and measured latency are in [docs/engine.md](https://github.com/Syf-Almjd/Ravel/blob/main/docs/engine.md). `Dockerfile` here builds the image.
 
 ## Develop
 

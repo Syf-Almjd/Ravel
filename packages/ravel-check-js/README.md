@@ -6,7 +6,7 @@ A client for the Ravel check engine's HTTP server. It checks a user's prompt, a 
 - Node 18 or newer.
 - ES module and CommonJS builds, with types.
 
-The client needs the server running: `pip install "ravel-security[server]"` and then `ravel-security serve`, or the Docker image `ghcr.io/syf-almjd/ravel-security`. [docs/engine.md](https://github.com/Syf-Almjd/ravel/blob/main/docs/engine.md) explains both, and covers what the checks catch and what they don't. [docs/for-agents.md](https://github.com/Syf-Almjd/ravel/blob/main/docs/for-agents.md) gives step-by-step instructions for adding the checks to a copilot.
+The client needs the server running: `pip install "ravel-security[server]"` and then `ravel-security serve`, or the Docker image `ghcr.io/syf-almjd/ravel-security`. [docs/engine.md](https://github.com/Syf-Almjd/Ravel/blob/main/docs/engine.md) explains both, and covers what the checks catch and what they don't. [docs/for-agents.md](https://github.com/Syf-Almjd/Ravel/blob/main/docs/for-agents.md) gives step-by-step instructions for adding the checks to a copilot.
 
 ```bash
 npm install ravel-security

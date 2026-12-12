@@ -93,6 +93,31 @@ jobs:
           cat /tmp/serve.err
           test "$code" = 2 && grep -qF 'pip install "ravel-security[server]"' /tmp/serve.err
 
+  release-checks:
+    name: Repository links and pinned versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Every link names this repository exactly; package.json's is https://github.com/${{ github.repository }}
+        run: |
+          python .github/scripts/release_checks.py urls "$GITHUB_REPOSITORY"
+          # The comparison is exact: the same name in another case must fail it.
+          wrong=$(python -c 'import os; o, _, r = os.environ["GITHUB_REPOSITORY"].partition("/"); print(f"{o}/{r.swapcase()}")')
+          if python .github/scripts/release_checks.py urls "$wrong" > /dev/null; then echo "the check passed $wrong"; exit 1; fi
+
+      - name: The two packages have one version, and every version the docs pin is it
+        run: python .github/scripts/release_checks.py versions
+
   ravel-check-js:
     name: ravel-security for TypeScript (Node ${{ matrix.node }})
     runs-on: ubuntu-latest

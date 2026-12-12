@@ -6,11 +6,11 @@
   "author": "Ravel Contributors",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Syf-Almjd/ravel.git",
+    "url": "git+https://github.com/Syf-Almjd/Ravel.git",
     "directory": "packages/ravel-check-js"
   },
-  "homepage": "https://github.com/Syf-Almjd/ravel/blob/main/docs/engine.md",
-  "bugs": "https://github.com/Syf-Almjd/ravel/issues",
+  "homepage": "https://github.com/Syf-Almjd/Ravel/blob/main/docs/engine.md",
+  "bugs": "https://github.com/Syf-Almjd/Ravel/issues",
   "keywords": [
     "llm",
     "prompt-injection",
