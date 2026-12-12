@@ -45,7 +45,7 @@ Every stage reads the cleaned text (see [sanitized_text](#sanitized_text-the-tex
 
 A `Verdict` is frozen, hashable and can be pickled. `ms` is left out of equality and of the hash, so two checks of the same text compare equal. `scores` is a plain dict, kept for easy reading and left out of the hash: treat it as read-only.
 
-Each `Finding` has `stage`, `code`, `category`, `detail`, `span` (a position in `sanitized_text`, when there is one) and `blocks` (whether it blocks under the policy). Decide on `category`:
+Each `Finding` has `stage`, `code`, `category`, `detail`, `span` (`[start, end)` in `sanitized_text`, counted in code points as a Python `str` is indexed, when there is one) and `blocks` (whether it blocks under the policy). Decide on `category`:
 
 | stage | code | category | blocks by default |
 |---|---|---|---|
