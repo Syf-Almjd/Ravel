@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 import pytest
-from live_server import KEY, HeldCheck, InProcess, Live, free_port, request, run_cli
+from live_server import KEY, HeldCheck, InProcess, Live, free_port, open_request, read_reply, request, run_cli
 
 import ravel
 from ravel import ModelIntegrityError
@@ -123,8 +123,12 @@ def test_a_server_that_has_not_loaded_the_classifier_answers_starting():
         assert (r.status, r.json, r.headers["retry-after"]) == (503, {"status": "starting"}, "1")
         for path, body in (("/v1/check", {"text": "hi"}), ("/v1/check/batch", {"items": [{"text": "hi"}]})):
             r = server.request("POST", path, body)
-            assert r.status == 503 and r.json["error"]["code"] == "starting"
-        assert server.request("GET", "/v1/version").json["error"]["code"] == "starting"
+            assert r.status == 503 and r.json["error"]["code"] == "starting" and r.headers["retry-after"] == "1"
+        r = server.request("GET", "/v1/version")
+        assert r.json["error"]["code"] == "starting" and r.headers["retry-after"] == "1"
+        r = read_reply(open_request(server.port, length=1000), timeout=2)  # answered before any of the body is sent
+        assert r.status == 503 and r.json["error"]["code"] == "starting"
+        assert server.request("POST", "/v1/nothing", {"text": "hi"}).status == 404  # only the checks wait for it
         assert not check.entered.acquire(timeout=0.1)  # no check ran
     finally:
         server.stop()

@@ -5,7 +5,7 @@ import threading
 import time
 
 import pytest
-from live_server import KEY, HeldCheck, InProcess
+from live_server import KEY, HeldCheck, InProcess, open_request, read_reply
 
 from ravel.server.app import create_app
 from ravel.server.settings import Settings
@@ -98,3 +98,18 @@ def test_a_queued_check_that_times_out_never_runs(held):
     running.join(10)
     time.sleep(0.2)
     assert not check.entered.acquire(timeout=0.2)  # only the first check ever ran
+
+
+def test_a_full_pool_refuses_a_check_before_its_body_is_read(held):
+    server, check = held(threads=1, max_queue=0)
+    running, first = in_background(server)
+    assert check.entered.acquire(timeout=10)
+    sock = open_request(server.port, length=900_000)  # the body is never sent: the answer can't wait for it
+    started = time.perf_counter()
+    r = read_reply(sock, timeout=3)
+    assert time.perf_counter() - started < 1
+    assert r.status == 503 and r.json["error"]["code"] == "overloaded" and r.headers["retry-after"] == "1"
+    assert server.request("GET", "/v1/version").status == 200  # a route that runs no check is not refused
+    check.go.set()
+    running.join(10)
+    assert first[0].status == 200

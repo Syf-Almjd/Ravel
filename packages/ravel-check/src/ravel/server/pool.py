@@ -28,9 +28,14 @@ class CheckPool:
         self.timeout = timeout
         self.held = 0  # checks running or waiting; changed only on the event loop's thread
 
+    @property
+    def full(self) -> bool:
+        """Every thread is busy and the queue is full: the next check would be refused."""
+        return self.held >= self.capacity
+
     async def run(self, fn: Callable[[], T]) -> T:
         """fn() on a pool thread, within the time limit."""
-        if self.held >= self.capacity:
+        if self.full:
             raise Overloaded
         loop = asyncio.get_running_loop()
         self.held += 1

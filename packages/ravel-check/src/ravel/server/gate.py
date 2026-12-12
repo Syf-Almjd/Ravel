@@ -1,8 +1,10 @@
-"""What every HTTP request passes before the routes: a request id, the API key, the body limit, one log line, and a
+"""What every HTTP request passes before the routes: a request id, the API key, the body limits, one log line, and a
 JSON answer for any error the routes did not answer themselves.
 
-The key is checked before any of the body is read, and the body is read here, up to the limit, before the routes see
-it: a body over the limit is answered 413 as soon as its declared length, or the bytes received, pass the limit."""
+The key is checked before any of the body is read. A check that would be refused anyway (the server is starting, or
+the pool is full) is refused next, also before the body is read. Then the body is read here, before the routes see
+it: a body over the limit is answered 413 as soon as its declared length, or the bytes received, pass the limit, and
+a body that has not all arrived within RAVEL_BODY_TIMEOUT seconds is answered 408. Both close the connection."""
 
 import asyncio
 import hmac
@@ -20,6 +22,9 @@ Scope = dict
 Message = dict
 Receive = Callable[[], Awaitable[Message]]
 Send = Callable[[Message], Awaitable[None]]
+# (status, code, message, headers) for a request refused before its body is read, or None to read it
+Refusal = tuple[int, str, str, dict[str, str]]
+Precheck = Callable[[str], "Refusal | None"]
 
 OPEN_PATHS = frozenset({"/v1/health", "/openapi.json"})  # answered without the API key
 KNOWN_PATHS = OPEN_PATHS | {"/v1/check", "/v1/check/batch", "/v1/version"}
@@ -47,10 +52,11 @@ def header(scope: Scope, name: bytes) -> bytes | None:
 
 
 class Gate:
-    def __init__(self, app: Callable, settings: Settings):
+    def __init__(self, app: Callable, settings: Settings, precheck: Precheck | None = None):
         self.app = app
         self.settings = settings
         self.key = settings.api_key.encode()
+        self.precheck = precheck or (lambda _path: None)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
@@ -86,6 +92,12 @@ class Gate:
                 await send_json(send_with_id, 415, error_body(
                     "unsupported_media_type", "send the body as JSON, with 'Content-Type: application/json'",
                     request_id))
+                return
+            refusal = self.precheck(scope["path"]) if scope["method"] == "POST" else None
+            if refusal is not None:
+                status_code, code, message, headers = refusal
+                await send_json(send_with_id, status_code, error_body(code, message, request_id),
+                                [(k.encode(), v.encode()) for k, v in headers.items()])
                 return
             replay = await self.read_body(scope, receive, send_with_id, request_id)
             if replay is not None:
