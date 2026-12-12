@@ -1,0 +1,190 @@
+name: Release
+
+# On a version tag (v*): build and test both packages, then publish ravel-security to PyPI (Trusted Publishing, no
+# stored token) and to npm (with provenance), then make a GitHub Release with the wheel, the sdist, the npm package,
+# the OpenAPI schema and their SHA-256 sums. engine-image.yml pushes the server image on the same tag.
+# What to set up before the first release: docs/RELEASING.md.
+
+on:
+  push:
+    tags: [ "v*" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: The tag is the packages' version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Compare the tag with both packages
+        id: version
+        run: |
+          python_version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' packages/ravel-check/src/ravel/__init__.py)
+          npm_version=$(node -p 'require("./packages/ravel-check-js/package.json").version')
+          echo "tag $GITHUB_REF_NAME, Python package $python_version, npm package $npm_version"
+          test "$GITHUB_REF_NAME" = "v$python_version" || { echo "the tag is not v$python_version"; exit 1; }
+          test "$python_version" = "$npm_version" || { echo "the two packages' versions differ"; exit 1; }
+          echo "version=$python_version" >> "$GITHUB_OUTPUT"
+
+  python:
+    name: Build and test the Python package
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Build the sdist and the wheel, and check their metadata
+        working-directory: packages/ravel-check
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check --strict dist/*
+
+      - name: Test the wheel, installed with the server
+        working-directory: packages/ravel-check
+        run: |
+          python -m venv /tmp/clean
+          /tmp/clean/bin/pip install "$(ls dist/*.whl)[server]" pytest
+          cd tests && /tmp/clean/bin/python -m pytest -q
+
+      - name: Keep the files to publish
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-dist
+          path: packages/ravel-check/dist/
+          if-no-files-found: error
+
+  npm-package:
+    name: Build and test the npm package
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/ravel-check-js
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Build, test and pack
+        run: |
+          npm ci
+          npm test
+          npm pack
+
+      - name: Keep the package to publish
+        uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: packages/ravel-check-js/ravel-security-*.tgz
+          if-no-files-found: error
+
+  pypi:
+    name: Publish to PyPI
+    needs: [version, python, npm-package]  # both packages must pass before either is published
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ravel-security/${{ needs.version.outputs.version }}/
+    permissions:
+      id-token: write  # Trusted Publishing: PyPI checks this workflow's identity; no token is stored
+    steps:
+      - name: Get the files
+        uses: actions/download-artifact@v8
+        with:
+          name: python-dist
+          path: dist/
+
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  npm:
+    name: Publish to npm
+    needs: [version, python, npm-package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/ravel-security/v/${{ needs.version.outputs.version }}
+    permissions:
+      contents: read
+      id-token: write  # provenance: the package records which workflow run built it
+    steps:
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Get the package
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+          path: npm/
+
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: npm publish "npm/ravel-security-$VERSION.tgz" --provenance --access public
+
+  github-release:
+    name: GitHub Release
+    needs: [version, pypi, npm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write  # to create the release
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Get the published files
+        uses: actions/download-artifact@v8
+        with:
+          path: assets/
+          merge-multiple: true
+
+      - name: Create the release, with the files and their sums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cp packages/ravel-check/openapi.json "assets/ravel-security-$VERSION-openapi.json"
+          (cd assets && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          cat > notes.md <<EOF
+          Install:
+
+          - Python: \`pip install "ravel-security[server]==$VERSION"\` (the library alone: \`pip install ravel-security==$VERSION\`; import it as \`ravel\`)
+          - TypeScript: \`npm install ravel-security@$VERSION\`
+          - The server image: \`docker pull ghcr.io/syf-almjd/ravel-security:$VERSION\`
+
+          How to use it: [docs/engine.md](https://github.com/Syf-Almjd/ravel/blob/$GITHUB_REF_NAME/docs/engine.md).
+          \`SHA256SUMS\` holds the SHA-256 of each file below.
+          EOF
+          gh release create "$GITHUB_REF_NAME" assets/* --verify-tag \
+            --title "ravel-security $VERSION" --notes-file notes.md
