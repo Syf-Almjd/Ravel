@@ -216,3 +216,11 @@ def test_the_admin_form_has_the_servers_settings_and_no_others():
     form = re.search(r"const adminSettingsForm = reactive\(\{(.*?)\}\)", page, re.S).group(1)
     assert set(re.findall(r"^\s*(\w+):", form, re.M)) == set(admin.DEFAULT_SETTINGS)
     assert set(re.findall(r'v-model(?:\.\w+)?="adminSettingsForm\.(\w+)"', page)) == set(admin.DEFAULT_SETTINGS)
+
+
+@pytest.mark.parametrize("suite", ["hallucination", "all"])
+def test_the_benchmark_runs_on_the_default_model_the_admin_set(client, admin_user, models, suite):
+    _, headers = admin_user
+    assert put(client, headers, default_model="llama3.2:1b").status_code == 200
+    assert client.post("/api/benchmark", json={"suite": suite}, headers=headers).status_code == 200
+    assert models and set(models) == {"llama3.2:1b"}
