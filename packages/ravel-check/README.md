@@ -238,7 +238,7 @@ Texts are deduplicated, a text that appears with both labels is dropped, and tex
 | 0.1.0's model (`5818e34c8cc5e08e`) | 88.9% (86.1 to 91.2) | 78.1% (76.2 to 80.0) |
 | retrained (`8be2926307b461e3`), packaged | 86.6% (83.6 to 89.1) | 5.6% (4.6 to 6.7) |
 
-The default-policy rows were measured before the rules for instructions written into a passage were added (`ravel/passages.py`), and the held-out split was not read again to measure them. Those rules flag and do not block unless a policy sets `indirect_blocks=True`, so they do not change these rows; with it they could only add blocks. On the training split, which they were not written from, they match 0 of 5,616 ordinary texts and 1 of 2,078 attacks.
+The default-policy rows were measured before the rules for instructions written into a passage were added (`ravel/passages.py`), and the held-out split was not read again to measure them. Those rules flag and do not block unless a policy sets `indirect_blocks=True`, so they do not change these rows; with it they could only add blocks. On the training split, which they were not written from, they match 0 of 5,616 ordinary texts and 3 of 2,078 attacks.
 
 **By source** (held-out split, the classifier alone): for attacks, the share caught; for ordinary texts, the share blocked by mistake.
 
