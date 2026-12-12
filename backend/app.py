@@ -43,6 +43,7 @@ import uuid
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -51,7 +52,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
@@ -274,16 +275,25 @@ class TemplateCreateRequest(BaseModel):
     suggested_prompts: list = []
 
 
+def _not_true_or_false(value):
+    if isinstance(value, bool):
+        raise ValueError("a number is expected, not true or false")
+    return value
+
+
+Importance = Annotated[float, BeforeValidator(_not_true_or_false), Field(ge=0, le=1)]  # A number from 0 to 1
+
+
 class MemoryCreateRequest(BaseModel):
     memory_type: str  # one of memory_sys.MEMORY_TYPES
     content: str
     template_id: str | None = None
-    importance: float = Field(0.5, ge=0, le=1)
+    importance: Importance = 0.5
 
 
 class MemoryUpdateRequest(BaseModel):
     content: str | None = None
-    importance: float | None = Field(None, ge=0, le=1)
+    importance: Importance | None = None
 
 
 class ConversationCreateRequest(BaseModel):
