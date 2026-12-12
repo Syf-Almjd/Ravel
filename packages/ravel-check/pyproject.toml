@@ -1,7 +1,7 @@
 [project]
 name = "ravel-security"  # installed as ravel-security, imported as ravel
 dynamic = ["version"]  # written once, in src/ravel/__init__.py
-description = "Ravel's input and output checks for LLM apps (sanitizer + guard) as a library: one call, no server, no model call."
+description = "Ravel's input and output checks for LLM apps (sanitizer + guard): one Python call, no model call, and an optional HTTP server."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -27,6 +27,17 @@ dependencies = [
     "numpy>=1.26.1; python_version < '3.13'",
     "numpy>=2.1.0; python_version >= '3.13'",
 ]
+
+[project.optional-dependencies]
+# The HTTP server (ravel-security serve). The library itself needs none of these.
+server = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "pydantic>=2.9.0",
+]
+
+[project.scripts]
+ravel-security = "ravel.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/Syf-Almjd/ravel"
