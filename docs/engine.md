@@ -289,7 +289,7 @@ A batch of 32 passages took 84 ms. On short prompts, one worker did 367 checks/s
 
 A batch of 32 passages took 106 ms. One worker did 248 checks/s for one client and 290 for 8.
 
-The image is about 128 MB to download (compressed) and about 440 MB on disk once unpacked, measured on arm64 with `docker image inspect` and `du` in the container. The `Engine image` check prints both for amd64 on every pull request.
+The image is about 129 MB to download (compressed). Unpacked, it takes 403 MB on disk on amd64 and 443 MB on arm64, measured with `docker image inspect` and `du` in the container. The `Engine image` check prints both numbers for amd64 on every pull request.
 
 These are one machine's numbers. Run the script on yours. Its `--url` and `--key` options measure a server that is already running.
 
