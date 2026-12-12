@@ -45,3 +45,17 @@ def test_the_api_takes_an_importance_from_0_to_1_only(client, db_session, regula
     assert client.put(edit, json={"importance": importance}, headers=headers).status_code == 422
     assert client.put(edit, json={"importance": 0}, headers=headers).status_code == 200
     assert stored(db_session, user) == [("Likes tea", 0.0)]
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "1e999"])
+def test_an_importance_that_is_not_a_finite_number_is_answered_422(client, db_session, regular_user, value):
+    user, headers = regular_user
+    headers = {**headers, "Content-Type": "application/json"}
+    body = '{"memory_type": "fact", "content": "Likes tea", "importance": ' + value + "}"
+    resp = client.post("/api/memories", content=body, headers=headers)
+    assert resp.status_code == 422
+    assert [error["loc"] for error in resp.json()["detail"]] == [["body", "importance"]]
+    made = client.post("/api/memories", json={"memory_type": "fact", "content": "Likes tea"}, headers=headers)
+    edit = client.put(f"/api/memories/{made.json()['id']}", content='{"importance": ' + value + "}", headers=headers)
+    assert edit.status_code == 422
+    assert stored(db_session, user) == [("Likes tea", 0.5)]

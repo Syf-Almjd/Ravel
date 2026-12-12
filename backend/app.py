@@ -46,6 +46,8 @@ from pathlib import Path
 import anyio
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -1167,6 +1169,14 @@ old_frontend_path = os.path.abspath(
 )
 
 # Custom 404 handler that preserves JSON responses for all /api routes
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """422 with what was wrong and where, without the value sent: a value such as NaN or Infinity can't be
+    written as JSON, and the caller has it already."""
+    errors = [{key: value for key, value in error.items() if key != "input"} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
 @app.exception_handler(404)
 async def not_found_exception_handler(request: Request, exc: Exception):
     if request.url.path.startswith(("/api", "/api/")):
