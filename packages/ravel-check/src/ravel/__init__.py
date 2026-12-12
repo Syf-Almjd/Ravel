@@ -20,7 +20,7 @@ from . import guard, sanitizer
 from .guard import ModelIntegrityError
 
 __all__ = ["Finding", "ModelIntegrityError", "Policy", "Verdict", "check", "__version__"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 DIRECTIONS = ("input", "output")
 
