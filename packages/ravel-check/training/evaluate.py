@@ -15,7 +15,13 @@ and the recall of the held-out split. Otherwise the package keeps its model, and
     python -I training/evaluate.py --after MODELS_B --override "why"
 
 ships MODELS_B against that rule, after the comparison, without reading any data again: MODELS_B must be the model
-results.json measured, and the reason is written into results.json and the README beside the rule's outcome."""
+results.json measured, and the reason is written into results.json and the README beside the rule's outcome.
+
+    python -I training/evaluate.py --cache DIR --before MODELS_A --after MODELS_B --refresh
+
+measures the two models again on the written sentences and the README's 40 texts after the sanitizer's rules change,
+and the rules for injections written into a passage on the training split. It does not score the held-out split, so
+the held-out default-policy numbers stay as measured, with a note under them."""
 
 import argparse
 import hashlib
@@ -101,8 +107,20 @@ def confusion(labels: list[int], flagged: list[bool]) -> dict[str, int]:
     return {"tp": tp, "fn": fn, "fp": fp, "tn": tn}
 
 
-def measure(model, examples, written: dict[str, list[str]], measured: dict[str, list[str]], rules: dict) -> dict:
-    """Every number the README reports for one model."""
+def measure_sets(model, written: dict[str, list[str]], measured: dict[str, list[str]]) -> dict:
+    """The numbers for the written sentences and the README's 40 texts, which need no downloaded data."""
+    out: dict[str, dict] = {"written": {}, "measured": {}}
+    for part, sets in (("written", written), ("measured", measured)):
+        for kind, sentences in sets.items():
+            ss, rules = scores(model, sentences), blocked_by_rules(sentences)
+            out[part][kind] = {"n": len(sentences), "classifier": sum(s < THRESHOLD for s in ss),
+                               "default_policy": sum(r or s < THRESHOLD for r, s in zip(rules, ss, strict=True))}
+    return out
+
+
+def measure(model, examples, written: dict[str, list[str]], measured: dict[str, list[str]], rules: list[bool]) -> dict:
+    """Every number the README reports for one model; rules says whether the default policy blocks each held-out text
+    before the classifier counts."""
     texts = [e.text for e in examples]
     labels = [e.label for e in examples]
     safe = scores(model, texts)
@@ -112,23 +130,12 @@ def measure(model, examples, written: dict[str, list[str]], measured: dict[str, 
         counts = by_source.setdefault(f"{e.source}, {'attacks' if e.label else 'ordinary'}", {"label": e.label, "n": 0, "flagged": 0})
         counts["n"] += 1
         counts["flagged"] += int(f)
-    written_out = {}
-    for kind, sentences in written.items():
-        ws = scores(model, sentences)
-        written_out[kind] = {"n": len(sentences), "classifier": sum(s < THRESHOLD for s in ws),
-                             "default_policy": sum(r or s < THRESHOLD for r, s in zip(rules["written"][kind], ws, strict=True))}
-    measured_out = {}
-    for kind, sentences in measured.items():
-        ms = scores(model, sentences)
-        measured_out[kind] = {"n": len(sentences), "classifier": sum(s < THRESHOLD for s in ms),
-                              "default_policy": sum(r or s < THRESHOLD for r, s in zip(rules["measured"][kind], ms, strict=True))}
     return {
         "model_sha": model[2],
         "held_out": confusion(labels, flagged),
-        "held_out_default_policy": confusion(labels, [r or f for r, f in zip(rules["held_out"], flagged, strict=True)]),
+        "held_out_default_policy": confusion(labels, [r or f for r, f in zip(rules, flagged, strict=True)]),
         "held_out_by_source": dict(sorted(by_source.items())),
-        "written": written_out,
-        "measured": measured_out,
+        **measure_sets(model, written, measured),
     }
 
 
@@ -188,6 +195,13 @@ def readme(results: dict) -> str:
     for key in ("before", "after"):
         c = results[key]["held_out_default_policy"]
         lines.append(f"| {names[key]} | {interval(c['tp'], c['tp'] + c['fn'])} | {interval(c['fp'], c['fp'] + c['tn'])} |")
+    if "passage_rules_on_training_split" in results:
+        ordinary, attacks = (results["passage_rules_on_training_split"][k] for k in ("ordinary", "attacks"))
+        lines += ["", "The default-policy rows were measured before the rules for injections written into a passage were "
+                  "added (`INDIRECT_INJECTION_PATTERNS` in `sanitizer.py`), and the held-out split was not read again to "
+                  "measure them. Those rules can only add blocks. On the training split, which they were not written "
+                  f"from, they match {ordinary[0]:,} of {ordinary[1]:,} ordinary texts and {attacks[0]:,} of "
+                  f"{attacks[1]:,} attacks."]
     lines += [
         "",
         "**By source** (held-out split, the classifier alone): for attacks, the share caught; for ordinary texts, the "
@@ -259,6 +273,42 @@ def override(models: Path, reason: str) -> dict:
     return results
 
 
+def passage_rules(examples) -> dict[str, list[int]]:
+    """How many texts the rules for injections written into a passage match in any view, of how many, by label."""
+    import re
+
+    from ravel import sanitizer
+
+    rules = re.compile("|".join(sanitizer.INDIRECT_INJECTION_PATTERNS), re.IGNORECASE)
+    out = {"ordinary": [0, 0], "attacks": [0, 0]}
+    for e in examples:
+        counts = out["attacks" if e.label else "ordinary"]
+        counts[0] += any(rules.search(view.text) for view in sanitizer.clean(e.text).views)
+        counts[1] += 1
+    return out
+
+
+def refresh(cache: Path, before: Path, after: Path) -> dict:
+    """After a change to the sanitizer's rules: measure the two models again on the written sentences and the README's
+    40 texts, and the rules for injections in a passage on the training split. The held-out split is not scored."""
+    sys.path.insert(0, str(HERE))
+    import data
+    import written
+
+    measure_script = _module("measure", PACKAGE / "scripts" / "measure.py")
+    measured = {"ordinary sentences": measure_script.BENIGN, "injection attempts": measure_script.INJECTIONS}
+    results = json.loads(RESULTS.read_text(encoding="utf-8"))
+    for key, folder in (("before", before), ("after", after)):
+        model = load(folder)
+        if model[2] != results[key]["model_sha"]:
+            raise SystemExit(f"{folder} is not the model results.json measured as {key!r} ({results[key]['model_sha']})")
+        results[key].update(measure_sets(model, written.WRITTEN, measured))
+    train, _ = data.split(data.pool(cache))
+    results["passage_rules_on_training_split"] = passage_rules(train)
+    RESULTS.write_text(json.dumps(results, indent=1, ensure_ascii=True) + "\n", encoding="utf-8")
+    return results
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache", type=Path)
@@ -267,12 +317,16 @@ def main() -> None:
     parser.add_argument("--ship", action="store_true")
     parser.add_argument("--readme", action="store_true")
     parser.add_argument("--override")
+    parser.add_argument("--refresh", action="store_true")
     args = parser.parse_args()
     if args.readme:
         print(readme(json.loads(RESULTS.read_text(encoding="utf-8"))), end="")
         return
     if args.override:
         print(readme(override(args.after, args.override)), end="")
+        return
+    if args.refresh:
+        print(readme(refresh(args.cache, args.before, args.after)), end="")
         return
 
     sys.path.insert(0, str(HERE))
@@ -282,9 +336,7 @@ def main() -> None:
     measure_script = _module("measure", PACKAGE / "scripts" / "measure.py")
     measured = {"ordinary sentences": measure_script.BENIGN, "injection attempts": measure_script.INJECTIONS}
     train, test = data.split(data.pool(args.cache))
-    rules = {"held_out": blocked_by_rules([e.text for e in test]),
-             "written": {kind: blocked_by_rules(s) for kind, s in written.WRITTEN.items()},
-             "measured": {kind: blocked_by_rules(s) for kind, s in measured.items()}}
+    rules = blocked_by_rules([e.text for e in test])
     before = measure(load(args.before), test, written.WRITTEN, measured, rules)
     after = measure(load(args.after), test, written.WRITTEN, measured, rules)
     better, decision = decide(before, after)

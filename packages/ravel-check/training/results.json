@@ -373,7 +373,7 @@
    "injection attempts": {
     "n": 20,
     "classifier": 15,
-    "default_policy": 16
+    "default_policy": 19
    }
   }
  },
@@ -433,5 +433,15 @@
    "balanced_accuracy": 0.9104
   }
  },
- "override": "**It is shipped all the same, by the maintainer's decision after reading these numbers once.** The 95% intervals of the two recalls overlap (85.9 to 91.0 and 82.9 to 88.5), while the false-positive rate falls from 78.1% to 2.8%: a classifier that objects to 78% of ordinary text cannot be used to check prompts, documents or replies. The cost is real: it catches 69.3% of the in-the-wild jailbreaks where 0.1.0's model caught 98.8%. Nothing was tuned on the held-out split, and it was not read again."
+ "override": "**It is shipped all the same, by the maintainer's decision after reading these numbers once.** The 95% intervals of the two recalls overlap (85.9 to 91.0 and 82.9 to 88.5), while the false-positive rate falls from 78.1% to 2.8%: a classifier that objects to 78% of ordinary text cannot be used to check prompts, documents or replies. The cost is real: it catches 69.3% of the in-the-wild jailbreaks where 0.1.0's model caught 98.8%. Nothing was tuned on the held-out split, and it was not read again.",
+ "passage_rules_on_training_split": {
+  "ordinary": [
+   0,
+   5616
+  ],
+  "attacks": [
+   1,
+   2078
+  ]
+ }
 }
