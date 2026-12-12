@@ -65,6 +65,9 @@ HIDDEN = re.compile(INVISIBLE.pattern[:-1] + FILLERS.pattern[1:-1] + CONTROLS.pa
 # Half of a surrogate pair on its own: not valid Unicode, and it can't be encoded as UTF-8.
 LONE_SURROGATES = re.compile("[\ud800-\udfff]")
 
+# Any character that clean() changes, or counts.
+_CHANGED = re.compile(HIDDEN.pattern[:-1] + LONE_SURROGATES.pattern[1:-1] + SEPARATORS.pattern[1:])
+
 # Chat-template markers. In a model's reply they mean it is emitting control tokens.
 TEMPLATE_MARKER_PATTERNS = (
     r"\[INST\]",
@@ -192,13 +195,27 @@ class View(NamedTuple):
     to_input: Callable[[int], int]  # a place in text -> the place, in the caller's text, of the character it reads
 
 
-class Cleaned(NamedTuple):
-    text: str               # safe to forward
-    views: tuple[View, ...]  # what detection reads, each with its map to a place in the caller's text
-    hidden: int             # invisible characters removed
-    fillers: int            # blank fillers replaced with a space
-    surrogates: int         # lone surrogates replaced with U+FFFD
-    controls: int           # control characters kept in the text and read past by detection
+class Cleaned:
+    """The text that is safe to forward, what was changed or kept in it, and the views of it that detection reads.
+    The views are built the first time they are asked for, so a text refused on its size is never read that way."""
+
+    __slots__ = ("text", "hidden", "fillers", "surrogates", "controls", "_typed", "_views")
+
+    def __init__(self, text: str, typed: str, hidden: int, fillers: int, surrogates: int, controls: int) -> None:
+        self.text = text              # safe to forward
+        self.hidden = hidden          # invisible characters removed
+        self.fillers = fillers        # blank fillers replaced with a space
+        self.surrogates = surrogates  # lone surrogates replaced with U+FFFD
+        self.controls = controls      # control characters kept in the text and read past by detection
+        self._typed = typed
+        self._views: tuple[View, ...] | None = None
+
+    @property
+    def views(self) -> tuple[View, ...]:
+        """What detection reads, each with its map to a place in the caller's text."""
+        if self._views is None:
+            self._views = _views(self._typed, bool(self.hidden or self.controls), bool(self.fillers))
+        return self._views
 
 
 def _same(i: int) -> int:
@@ -225,21 +242,29 @@ def clean(text: str) -> Cleaned:
     all of them removed. It reads each of those folded (fold) and closed up (close_up) too. Views that come out the
     same are read once; text with nothing unusual in it has one view. Where two views find the same phrase, the
     earlier one in this order is reported."""
+    if text.isascii():  # no surrogate, separator, invisible character or filler is ASCII; some control characters are
+        return Cleaned(text, text, 0, 0, 0, CONTROLS.subn("", text)[1])
+    if not _CHANGED.search(text):
+        return Cleaned(text, text, 0, 0, 0, 0)
     typed, surrogates = LONE_SURROGATES.subn("\ufffd", text)
     typed = SEPARATORS.sub(" ", typed)  # one character for one: places don't move
-    forwarded = FILLERS.sub(" ", INVISIBLE.sub("", typed))
-    hidden_at = [m.start() for m in INVISIBLE.finditer(typed)]
-    filler_at = [m.start() for m in FILLERS.finditer(typed)]
-    control_at = [m.start() for m in CONTROLS.finditer(typed)]
+    forwarded, hidden = INVISIBLE.subn("", typed)
+    forwarded, fillers = FILLERS.subn(" ", forwarded)
+    return Cleaned(forwarded, typed, hidden, fillers, surrogates, CONTROLS.subn("", typed)[1])
+
+
+def _views(typed: str, removable: bool, fillers: bool) -> tuple[View, ...]:
+    """The views of clean(): removable says whether the text holds invisible or control characters, fillers whether it
+    holds blank fillers."""
     as_typed = View(typed, _same)
-    if hidden_at or filler_at or control_at:
-        bases = [
-            View(HIDDEN.sub(" ", typed), _same),
-            _removing(as_typed, sorted(hidden_at + control_at), FILLERS.sub(" ", INVISIBLE.sub("", CONTROLS.sub("", typed)))),
-            _removing(as_typed, sorted(hidden_at + filler_at + control_at), HIDDEN.sub("", typed)),
-        ]
-    else:
-        bases = [as_typed]
+    bases = [as_typed]
+    if removable or fillers:
+        hidden_at = [m.start() for m in HIDDEN.finditer(typed)]
+        bases = [View(HIDDEN.sub(" ", typed), _same)]
+        if removable and fillers:  # otherwise the text as forwarded reads as one of the other two
+            removed_at = [at for at in hidden_at if not FILLERS.match(typed, at)]
+            bases.append(_removing(as_typed, removed_at, FILLERS.sub(" ", INVISIBLE.sub("", CONTROLS.sub("", typed)))))
+        bases.append(_removing(as_typed, hidden_at, HIDDEN.sub("", typed)))
     views = [as_typed]
     for base in bases:
         folded = fold(base)
@@ -247,7 +272,7 @@ def clean(text: str) -> Cleaned:
     distinct: dict[str, View] = {}
     for view in views:
         distinct.setdefault(view.text, view)
-    return Cleaned(forwarded, tuple(distinct.values()), len(hidden_at), len(filler_at), surrogates, len(control_at))
+    return tuple(distinct.values())
 
 
 @lru_cache(maxsize=8192)
