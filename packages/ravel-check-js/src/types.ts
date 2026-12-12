@@ -11,8 +11,17 @@ export interface Finding {
   category: string;
   /** A short description. It can quote the text, so treat it like the text: don't log it. */
   detail: string;
-  /** [start, end) in `sanitized_text`, when the finding has a place. */
+  /**
+   * [start, end) in `sanitized_text`, counted in Unicode code points, as the server sends it; null when the finding
+   * has no place. A JavaScript string counts UTF-16 units, so use `spanUtf16` to slice it.
+   */
   span: [number, number] | null;
+  /**
+   * The same place in UTF-16 units, added by the client: `verdict.sanitized_text.slice(...finding.spanUtf16)` is the
+   * text the finding is about. It differs from `span` once a character outside the Basic Multilingual Plane (an
+   * emoji, for example) comes before it. null when `span` is null.
+   */
+  spanUtf16: [number, number] | null;
   /** Whether this finding blocks under the policy. */
   blocks: boolean;
 }

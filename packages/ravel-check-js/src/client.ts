@@ -212,7 +212,35 @@ function asVerdict(value: unknown, requestId: string | undefined): Verdict {
     // A finding that blocks in a verdict that doesn't is not an answer the engine gives.
     v.blocked === reasons.some((f) => f.blocks);
   if (!valid) throw new RavelResponseError("the server's answer is not a verdict", { code: "bad_response", requestId });
-  return v as Verdict;
+  return withUtf16Spans(v as Verdict);
+}
+
+/**
+ * The verdict with each finding's span also in UTF-16 units. The server counts code points in sanitized_text; a
+ * JavaScript string counts UTF-16 units, so the two differ after any character outside the Basic Multilingual
+ * Plane. A span that does not fit the text gets null.
+ */
+function withUtf16Spans(verdict: Verdict): Verdict {
+  let offsets: number[] | undefined; // offsets[k]: where code point k starts, in UTF-16 units
+  const reasons = verdict.reasons.map((finding) => {
+    const span = finding.span;
+    if (span === null) return { ...finding, spanUtf16: null };
+    offsets ??= utf16Offsets(verdict.sanitized_text);
+    const [start, end] = span;
+    const fits = Number.isInteger(start) && Number.isInteger(end) && 0 <= start && start <= end && end < offsets.length;
+    return { ...finding, spanUtf16: fits ? ([offsets[start]!, offsets[end]!] as [number, number]) : null };
+  });
+  return { ...verdict, reasons };
+}
+
+function utf16Offsets(text: string): number[] {
+  const offsets = [0];
+  let unit = 0;
+  for (const character of text) {
+    unit += character.length;
+    offsets.push(unit);
+  }
+  return offsets;
 }
 
 function isFinding(f: unknown): f is Finding {

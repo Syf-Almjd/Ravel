@@ -17,11 +17,12 @@ export async function uses(): Promise<void> {
   const forwarded: string = verdict.sanitized_text;
   const safe: number | undefined = verdict.scores.classifier_safe;
   const span: [number, number] | null = verdict.reasons[0]?.span ?? null;
+  const spanUtf16: [number, number] | null = verdict.reasons[0]?.spanUtf16 ?? null;
   const items: BatchItem[] = [{ text: "a", policy: { base: "documents", classifier_threshold: 0.3 } }];
   const verdicts: Verdict[] = await ravel.checkBatch(["b", ...items], { direction: "input" });
   const policy: Policy = { classifier: false, base: undefined };
   await ravel.check("text", { requestId: undefined, signal: undefined, policy: undefined });
-  void [blocked, forwarded, safe, span, verdicts, policy];
+  void [blocked, forwarded, safe, span, spanUtf16, verdicts, policy];
 
   // @ts-expect-error a direction is "input" or "output"
   await ravel.check("text", { direction: "sideways" });
