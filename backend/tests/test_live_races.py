@@ -5,6 +5,7 @@ answered as if they came one after another: never 500.
 
 import asyncio
 
+import httpx
 import pytest
 from live import client_for, live_server, model_server
 
@@ -45,3 +46,15 @@ def test_the_first_save_of_a_setting_sent_together_is_answered_200_each_time(ser
     ))
     assert [answer.status_code for answer in answers] == [200] * TOGETHER
 
+
+def test_chats_that_start_one_new_conversation_together_are_all_answered_and_kept(server):
+    base, (_, token), _ = server
+    headers = {"Authorization": f"Bearer {token}"}
+    answers = together(base, lambda client, n: client.post(
+        "/api/chat", json={"prompt": f"Question {n}", "conversation_id": "conv_together"}, headers=headers
+    ))
+    assert [answer.status_code for answer in answers] == [200] * TOGETHER
+    conversations = httpx.get(f"{base}/api/conversations", headers=headers).json()
+    assert [c["id"] for c in conversations] == ["conv_together"]
+    messages = httpx.get(f"{base}/api/conversations/conv_together/messages", headers=headers).json()
+    assert sorted(m["text"] for m in messages if m["sender"] == "user") == [f"Question {n}" for n in range(TOGETHER)]

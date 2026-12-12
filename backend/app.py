@@ -40,7 +40,7 @@ import logging
 import threading
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -53,6 +53,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 import auth
 import config
@@ -333,9 +334,27 @@ def model_for(req_model: str | None, db: database.ScopedSession) -> str:
     return req_model
 
 
-# An account's conversations or memories are counted, and the new ones the count allows are saved, holding this lock,
-# so that requests handled at the same time can't each find room for the same one
-account_room = threading.Lock()
+# An account's conversations or memories are counted, and the new ones the count allows are saved, holding the
+# account's lock, so that requests handled at the same time can't each find room for the same one. Each account has a
+# lock of its own while a request uses or waits for it; the map holds no other.
+_room_locks: dict[str, list] = {}  # account id -> [its lock, how many requests use or wait for it]
+_room_locks_guard = threading.Lock()
+
+
+@contextmanager
+def account_room(user_id: str):
+    """Hold the account's lock."""
+    with _room_locks_guard:
+        entry = _room_locks.setdefault(user_id, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _room_locks_guard:
+            entry[1] -= 1
+            if not entry[1]:
+                del _room_locks[user_id]
 
 
 def check_conversation_room(db: database.ScopedSession, user: database.User):
@@ -480,7 +499,7 @@ def with_session(work, *args):
 
 def save_memories_from_chat(db, user_id: str, extracted: list, template_id: str, conversation_id: str):
     """Save the memories taken from a chat, no more than the account has room for."""
-    with account_room:
+    with account_room(user_id):
         memory_sys.save_extracted_memories(
             db=db,
             user_id=user_id,
@@ -498,11 +517,11 @@ def start_chat_turn(db, req: ChatRequest, user: database.User) -> tuple[str, str
     conversation_id = req.conversation_id
     model = model_for(req.model_name, db)  # Checked before anything is saved
 
-    conv = db.query(database.Conversation).filter_by(id=conversation_id).first()
-    if conv and conv.user_id != user.id:
-        raise HTTPException(404, "Conversation not found")
-    if not conv:
-        with account_room:
+    with account_room(user.id):
+        conv = db.query(database.Conversation).filter_by(id=conversation_id).first()
+        if conv and conv.user_id != user.id:
+            raise HTTPException(404, "Conversation not found")
+        if not conv:
             check_conversation_room(db, user)
             conv = database.Conversation(
                 id=conversation_id,
@@ -511,7 +530,11 @@ def start_chat_turn(db, req: ChatRequest, user: database.User) -> tuple[str, str
                 title="New Session"
             )
             db.add(conv)
-            db.commit()
+            try:
+                db.commit()
+            except IntegrityError:  # Another account started a conversation with this id at the same moment
+                db.rollback()
+                raise HTTPException(404, "Conversation not found") from None
 
     # Load template system prompt
     system_prompt = ""
@@ -853,7 +876,7 @@ async def import_memories(request: Request, user = Depends(require_auth), db = D
 
 def import_memories_file(db, user_id: str, md_content: str) -> int:
     """Import the memories of a Markdown file, no more than the account has room for. Run in a worker thread."""
-    with account_room:
+    with account_room(user_id):
         return memory_sys.import_memories_markdown(db, user_id, md_content, room=memory_room(db, user_id)[1])
 
 
@@ -891,7 +914,7 @@ def create_memory(body: MemoryCreateRequest, user = Depends(require_auth), db = 
         raise HTTPException(400, f"memory_type must be one of: {', '.join(memory_sys.MEMORY_TYPES)}")
     if not memory_sys.storable(body.content):
         raise HTTPException(400, REFUSED_MEMORY)
-    with account_room:
+    with account_room(user.id):
         limit, room = memory_room(db, user.id)
         if not room:
             raise HTTPException(403, f"An account can keep at most {limit} memories. Delete one to add another.")
@@ -959,7 +982,7 @@ def list_conversations(user = Depends(require_auth), db = Depends(database.get_d
 @app.post("/api/conversations")
 def create_conversation(body: ConversationCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Create a new conversation."""
-    with account_room:
+    with account_room(user.id):
         check_conversation_room(db, user)
         new_conv = database.Conversation(
             id=f"conv_{str(uuid.uuid4())[:8]}",
