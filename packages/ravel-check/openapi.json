@@ -31,8 +31,28 @@
               }
             }
           },
+          "400": {
+            "description": "the body can't be read as JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
           "401": {
             "description": "no API key, or the wrong one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "the body did not all arrive within RAVEL_BODY_TIMEOUT; the connection is closed",
             "content": {
               "application/json": {
                 "schema": {
@@ -63,6 +83,16 @@
           },
           "422": {
             "description": "the request is not valid; `details` names each field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the server failed; the log line with the request id says where",
             "content": {
               "application/json": {
                 "schema": {
@@ -124,8 +154,28 @@
               }
             }
           },
+          "400": {
+            "description": "the body can't be read as JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
           "401": {
             "description": "no API key, or the wrong one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "the body did not all arrive within RAVEL_BODY_TIMEOUT; the connection is closed",
             "content": {
               "application/json": {
                 "schema": {
@@ -156,6 +206,16 @@
           },
           "422": {
             "description": "the request is not valid; `details` names each field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the server failed; the log line with the request id says where",
             "content": {
               "application/json": {
                 "schema": {
@@ -207,6 +267,16 @@
               }
             }
           },
+          "500": {
+            "description": "the server failed; the log line with the request id says where",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Service Unavailable",
             "content": {
@@ -237,6 +307,16 @@
           },
           "401": {
             "description": "no API key, or the wrong one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the server failed; the log line with the request id says where",
             "content": {
               "application/json": {
                 "schema": {
@@ -322,14 +402,18 @@
           "policy": {
             "anyOf": [
               {
-                "type": "string",
-                "enum": [
-                  "default",
-                  "documents"
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "default",
+                      "documents"
+                    ]
+                  },
+                  {
+                    "$ref": "#/components/schemas/PolicyIn"
+                  }
                 ]
-              },
-              {
-                "$ref": "#/components/schemas/PolicyIn"
               },
               {
                 "type": "null"
@@ -351,7 +435,7 @@
           "code": {
             "type": "string",
             "title": "Code",
-            "description": "unauthorized, invalid_request, unsupported_media_type, body_too_large, text_too_large, batch_too_large, not_found, method_not_allowed, starting, overloaded, timeout, internal"
+            "description": "unauthorized, invalid_request, unsupported_media_type, body_too_large, text_too_large, batch_too_large, body_timeout, not_found, method_not_allowed, starting, overloaded, timeout, internal"
           },
           "message": {
             "type": "string",
@@ -440,7 +524,7 @@
               }
             ],
             "title": "Span",
-            "description": "[start, end) in sanitized_text, when there is one"
+            "description": "[start, end) in sanitized_text, counted in Unicode code points (not UTF-16 units), when there is one"
           },
           "blocks": {
             "type": "boolean",

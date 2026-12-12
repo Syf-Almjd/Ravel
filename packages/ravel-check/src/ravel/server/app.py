@@ -30,6 +30,7 @@ from .schemas import (
     HealthOut,
     VerdictOut,
     VersionOut,
+    field_name,
     to_policy,
     verdict_json,
 )
@@ -41,10 +42,14 @@ When the server has an API key (RAVEL_API_KEY), every route but `/v1/health` and
 `Authorization: Bearer <key>`. Every error is JSON: `{"error": {"code", "message", "request_id"}}`. Each answer
 carries an `X-Request-ID` header, the one the request sent when it is 1 to 64 of `A-Z a-z 0-9 . _ -`."""
 ERRORS = {
+    400: {"model": ErrorOut, "description": "the body can't be read as JSON"},
     401: {"model": ErrorOut, "description": "no API key, or the wrong one"},
+    408: {"model": ErrorOut, "description": "the body did not all arrive within RAVEL_BODY_TIMEOUT; the connection "
+                                            "is closed"},
     413: {"model": ErrorOut, "description": "the body, a text or the batch is over its limit"},
     415: {"model": ErrorOut, "description": "the body is not sent as application/json"},
     422: {"model": ErrorOut, "description": "the request is not valid; `details` names each field"},
+    500: {"model": ErrorOut, "description": "the server failed; the log line with the request id says where"},
     503: {"model": ErrorOut, "description": "starting (the classifier is loading) or overloaded; see Retry-After"},
     504: {"model": ErrorOut, "description": "the check did not finish within the time limit"},
 }
@@ -142,13 +147,14 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
         request.state.log.update(summary(body.items, verdicts))
         return JSONResponse({"results": [verdict_json(v) for v in verdicts]})
 
-    @api.get("/v1/health", response_model=HealthOut, responses={503: {"model": HealthOut}}, summary="Ready to check?")
+    @api.get("/v1/health", response_model=HealthOut, responses={500: ERRORS[500], 503: {"model": HealthOut}},
+             summary="Ready to check?")
     async def health() -> JSONResponse:
         if state["ready"]:
             return JSONResponse({"status": "ok"})
         return JSONResponse({"status": "starting"}, 503, headers={"retry-after": "1"})
 
-    @api.get("/v1/version", response_model=VersionOut, responses={401: ERRORS[401], 503: ERRORS[503]},
+    @api.get("/v1/version", response_model=VersionOut, responses={k: ERRORS[k] for k in (401, 500, 503)},
              summary="The package version and the classifier model")
     async def version() -> dict:
         ready()
@@ -163,8 +169,8 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
 
     @api.exception_handler(RequestValidationError)
     async def invalid(request: Request, e: RequestValidationError) -> JSONResponse:
-        details = [{"field": ".".join(str(part) for part in error["loc"][1:]) or "body", "message": error["msg"]}
-                   for error in e.errors()[:20]]
+        # the message only: pydantic's error also holds the input, which can be the text
+        details = [{"field": field_name(error["loc"][1:]), "message": error["msg"]} for error in e.errors()[:20]]
         message = "the request is not valid: " + "; ".join(f"{d['field']}: {d['message']}" for d in details[:3])
         return reply(request, 422, "invalid_request", message, details=details)
 

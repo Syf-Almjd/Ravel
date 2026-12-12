@@ -187,3 +187,19 @@ def test_the_openapi_schema_is_served_without_a_key_and_is_the_one_in_the_reposi
     assert "security" not in served["paths"]["/v1/health"]["get"]
     assert served["components"]["schemas"]["CheckIn"]["additionalProperties"] is False
     assert served["components"]["schemas"]["PolicyIn"]["additionalProperties"] is False
+    for path in ("/v1/check", "/v1/check/batch"):  # every answer the server can give a check is declared
+        assert sorted(served["paths"][path]["post"]["responses"]) == sorted(
+            ["200", "400", "401", "408", "413", "415", "422", "500", "503", "504"])
+    assert "code points" in served["components"]["schemas"]["FindingOut"]["properties"]["span"]["description"]
+
+
+@pytest.mark.parametrize("path, body, field", [
+    ("/v1/check", {"text": "x", "policy": "strict"}, "policy"),
+    ("/v1/check", {"text": "x", "policy": 5}, "policy"),
+    ("/v1/check", {"text": "x", "policy": {"classifier_threshold": 1.5}}, "policy.classifier_threshold"),
+    ("/v1/check", {"text": "x", "policy": {"base": "lenient"}}, "policy.base"),
+    ("/v1/check/batch", {"items": [{"text": "x", "policy": {"max_words": 0}}]}, "items.0.policy.max_words"),
+])
+def test_a_policy_error_names_the_one_field_as_the_client_wrote_it(server, path, body, field):
+    error = assert_error(server.request("POST", path, body), 422, "invalid_request")
+    assert [d["field"] for d in error["details"]] == [field]
