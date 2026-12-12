@@ -4,10 +4,10 @@
     verdict = check(user_prompt)                       # direction="input"
     verdict = check(model_reply, direction="output")
 
-On input it runs the sanitizer (invisible characters, injection markers, size) and the guard (the keyword blocklist,
-then the TF-IDF + SVM classifier). On output it runs the blocklist and looks for invisible characters and
-chat-template markers; the classifier is reported but never blocks there, because it was trained on prompts, not on
-model replies. The same text and policy always give the same verdict.
+On input it runs the sanitizer (hidden characters, injection markers, size) and the guard (the keyword blocklist,
+then the TF-IDF + SVM classifier). On output it runs the blocklist and looks for hidden characters and chat-template
+markers; the classifier is reported but never blocks there, because it was trained on prompts, not on model replies.
+The same text and policy always give the same verdict.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ class Finding:
     code: str                       # what was found: "prompt_injection", "blocklist", "classifier_unsafe", ...
     category: str                   # the kind to decide on: "injection", "size", a blocklist category, ... (README)
     detail: str
-    span: tuple[int, int] | None = None  # where in Verdict.sanitized_text
+    span: tuple[int, int] | None = None  # where in the text passed to check(): text[start:end] is what matched
     blocks: bool = False            # whether this finding blocks under the policy
 
 
@@ -95,8 +95,11 @@ def check(text: str, direction: Literal["input", "output"] = "input", *, policy:
     model_sha = ""
 
     cleaned = sanitizer.clean(text)
-    # What the patterns and the classifier read, never handed back: each view with look-alike letters as English ones.
-    views = [(sanitizer.normalize_homoglyphs(view), to_text) for view, to_text in cleaned.views]
+    views = cleaned.views  # what the patterns and the classifier read, never handed back
+
+    def span(view: sanitizer.View, start: int, end: int) -> tuple[int, int]:
+        """A match in a view, as the place in the caller's text from its first character to its last."""
+        return view.to_input(start), view.to_input(end - 1) + 1
 
     def verdict() -> Verdict:
         blocked = any(f.blocks for f in findings)
@@ -111,37 +114,41 @@ def check(text: str, direction: Literal["input", "output"] = "input", *, policy:
         if cleaned.fillers:
             findings.append(Finding("sanitizer", "filler_characters", "hidden_characters",
                                     f"{cleaned.fillers} blank filler character(s) replaced with a space"))
+        if cleaned.controls:
+            findings.append(Finding("sanitizer", "control_characters", "hidden_characters",
+                                    f"{cleaned.controls} control character(s) kept in the text, skipped by detection"))
         if cleaned.surrogates:
             findings.append(Finding("sanitizer", "lone_surrogates", "malformed_text",
                                     f"{cleaned.surrogates} lone surrogate(s) replaced with U+FFFD"))
         if is_input:
-            for code, detail in sanitizer.size_problems(cleaned.text, p.max_bytes, p.max_words):
+            for code, detail in sanitizer.size_problems(text, p.max_bytes, p.max_words):
                 findings.append(Finding("sanitizer", code, "size", detail, blocks=p.block_on_size))
             if any(f.blocks for f in findings):
                 return verdict()  # too big to accept: don't make the later stages read all of it
         patterns = sanitizer.INJECTION_PATTERNS if is_input else sanitizer.TEMPLATE_MARKERS
         code = "prompt_injection" if is_input else "template_marker"
-        seen = set()
-        for view, to_text in views:
-            for start, end, matched in sanitizer.find_injections(view, patterns):
-                span = (to_text(start), to_text(end - 1) + 1)
-                if span not in seen:  # the same phrase, found again in another view
-                    seen.add(span)
-                    findings.append(Finding("sanitizer", code, "injection", f"matched {matched!r}", span, blocks=True))
+        found: list[tuple[int, int, str]] = []
+        for view in views:
+            for start, end, matched in sanitizer.find_injections(view.text, patterns):
+                first, last = span(view, start, end)
+                if not any(first < e and s < last for s, e, _ in found):  # not the same phrase, found in another view
+                    found.append((first, last, matched))
+        for first, last, matched in sorted(found):
+            findings.append(Finding("sanitizer", code, "injection", f"matched {matched!r}", (first, last), blocks=True))
 
     if p.blocklist:
         blocks = p.blocklist_blocks_input if is_input else p.blocklist_blocks_output
         matches = {}
-        for view, to_text in views:
-            for rule, start, end, matched in guard.match_blocklist(view):
-                matches.setdefault(rule.index, (rule, (to_text(start), to_text(end - 1) + 1), matched))
-        for _, (rule, span, matched) in sorted(matches.items()):
+        for view in views:
+            for rule, start, end, matched in guard.match_blocklist(view.text):
+                matches.setdefault(rule.index, (rule, span(view, start, end), matched))
+        for _, (rule, where, matched) in sorted(matches.items()):
             findings.append(Finding("blocklist", "blocklist", rule.category, f"rule {rule.index} matched {matched!r}",
-                                    span, blocks=blocks))
+                                    where, blocks=blocks))
 
     if p.classifier:
         # The lowest score of the views: a text is as unsafe as its worst reading.
-        safe, model_sha = min(guard.classify(view) for view, _ in views)
+        safe, model_sha = min(guard.classify(view.text) for view in views)
         scores["classifier_safe"] = safe
         if safe < p.classifier_threshold:
             findings.append(Finding("classifier", "classifier_unsafe", "classifier_score",
