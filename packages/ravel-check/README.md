@@ -1,6 +1,10 @@
-# ravel-check
+# ravel-security
 
-Ravel's input and output checks as a library. It is one call, with no server and no model call.
+Ravel's input and output checks as a library: one call, with no server and no model call. Install `ravel-security` and import `ravel`:
+
+```
+pip install ravel-security
+```
 
 ```python
 from ravel import check, Policy
@@ -12,6 +16,8 @@ check(text, policy=Policy(classifier=False, max_words=2000))   # stages and limi
 ```
 
 The same text and policy always give the same verdict. Text that is not a `str` raises `TypeError`; a direction other than `"input"` or `"output"` raises `ValueError`.
+
+The same check is served over HTTP by `ravel-security serve` (`pip install "ravel-security[server]"`, or the Docker image `ghcr.io/syf-almjd/ravel-security`), and a TypeScript client calls it (`npm install ravel-security`). See [The HTTP server](#the-http-server).
 
 **If you check documents, retrieved passages or clinical text, read [What it catches, measured](#what-it-catches-measured) first.** The classifier was trained on chat prompts and blocks many ordinary sentences. Use the policy under [A policy for documents](#a-policy-for-documents).
 
@@ -247,16 +253,29 @@ The same pass, run again after the second review's changes, had 9 survivors on t
 The mutation scripts are not part of the package. `backend/tests/test_parity.py` was checked the same way: a change made to only the server's wrappers, or to only the package, fails it.
 <!-- mutation:end -->
 
+## The HTTP server
+
+```
+pip install "ravel-security[server]"
+RAVEL_API_KEY="$(openssl rand -hex 32)" ravel-security serve      # http://127.0.0.1:8080
+```
+
+`POST /v1/check` takes `{"text", "direction", "policy"}` and answers the verdict above as JSON, field for field. `POST /v1/check/batch` takes up to 64 texts. `GET /v1/health` answers 200 once the classifier is loaded, and `GET /openapi.json` serves the schema, which is also in [`openapi.json`](https://github.com/Syf-Almjd/ravel/blob/main/packages/ravel-check/openapi.json).
+
+A policy is either a preset, `"default"` or `"documents"` (the policy above), or an object of the fields of `Policy`. The server is in `ravel/server/`, and the library never imports it.
+
+Its settings, its limits, the API key, its log (which never holds a text), the Docker image, the TypeScript client and measured latency are in [docs/engine.md](https://github.com/Syf-Almjd/ravel/blob/main/docs/engine.md). `Dockerfile` here builds the image.
+
 ## Develop
 
 ```
 cd packages/ravel-check
-pip install -e . pytest ruff
+pip install -e ".[server]" pytest ruff
 ruff check .
 pytest
 ```
 
-CI builds the wheel, installs it into a clean environment and runs these tests against the installed wheel.
+CI builds the wheel, installs it into a clean environment and runs these tests against the installed wheel. The server's tests (`tests/test_server_*.py`) start real servers on local ports: `ravel-security serve` in a subprocess, or uvicorn in a thread when a test must hold a check mid-way.
 
 ## One source of truth
 
