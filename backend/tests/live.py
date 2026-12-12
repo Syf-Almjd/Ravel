@@ -3,13 +3,16 @@ A copy of the backend served for real by uvicorn, its database in a file, for th
 handled at the same time.
 """
 
+import json
 import os
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import bcrypt
 import httpx
@@ -31,9 +34,48 @@ def free_port() -> int:
 
 
 @contextmanager
-def live_server(tmp_path, accounts: int = 40, settings: dict[str, str] | None = None):
+def model_server(delay: float = 0.0):
+    """A stand-in for Ollama that answers every prompt after `delay` seconds. Yields its address."""
+
+    class Answer(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def send(self, answer):
+            data = json.dumps(answer).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self.send({"models": [{"name": "gemma3:1b"}]})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            time.sleep(delay)
+            self.send({"model": body.get("model"), "response": "A stand-in answer.", "done": True})
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@contextmanager
+def live_server(
+    tmp_path, accounts: int = 40, settings: dict[str, str] | None = None, admin: bool = False, model: str | None = None
+):
     """Serve a copy of the backend with `accounts` accounts (user{n}@example.com, PASSWORD), each with a session,
-    and the given admin settings stored. Yields its address, the accounts' tokens and the server process."""
+    and the given admin settings stored; account 0 is an admin when `admin` is set. The model server is `model`,
+    else an address where none answers. Yields its address, the accounts' tokens and the server process."""
     backend = tmp_path / "backend"
     shutil.copytree(
         BACKEND, backend, ignore=shutil.ignore_patterns("tests", "__pycache__", "*.db", "chroma_db", ".secret_key")
@@ -44,9 +86,11 @@ def live_server(tmp_path, accounts: int = 40, settings: dict[str, str] | None = 
     tokens = []
     with DBSession(engine) as db:
         for n in range(accounts):
-            user_id = f"user-{n}"
-            db.add(database.User(id=user_id, email=f"user{n}@example.com", password_hash=hashed, display_name="User"))
-            token, jti, expires = middleware.create_jwt(user_id, "user")
+            user_id, role = f"user-{n}", "admin" if admin and n == 0 else "user"
+            db.add(database.User(
+                id=user_id, email=f"user{n}@example.com", password_hash=hashed, display_name="User", role=role
+            ))
+            token, jti, expires = middleware.create_jwt(user_id, role)
             db.add(database.Session(token_jti=jti, user_id=user_id, expires_at=expires))
             tokens.append(token)
         for key, value in (settings or {}).items():
@@ -55,7 +99,7 @@ def live_server(tmp_path, accounts: int = 40, settings: dict[str, str] | None = 
     engine.dispose()
 
     port = free_port()
-    env = {**os.environ, "RAVEL_JWT_SECRET": middleware.JWT_SECRET, "OLLAMA_BASE_URL": f"http://127.0.0.1:{free_port()}"}
+    env = {**os.environ, "RAVEL_JWT_SECRET": middleware.JWT_SECRET, "OLLAMA_BASE_URL": model or f"http://127.0.0.1:{free_port()}"}
     for name in ("RAVEL_ADMIN_EMAIL", "RAVEL_ADMIN_PASSWORD", "RAVEL_MAX_BODY_BYTES"):
         env.pop(name, None)
     process = subprocess.Popen(

@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 import bcrypt  # For secure password hashing (industry standard)
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
 
 from admin import read_setting
@@ -239,7 +239,11 @@ def register(body: RegisterRequest, request: Request, response: Response, db: DB
         last_login=datetime.now(UTC),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # The same email registered at the same moment, by another request
+        db.rollback()
+        raise HTTPException(409, "An account with this email already exists") from None
     db.refresh(user)  # Reload to get the auto-generated fields
 
     # Create a JWT token so the user stays logged in
