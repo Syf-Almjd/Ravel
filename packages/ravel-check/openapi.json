@@ -435,7 +435,7 @@
           "code": {
             "type": "string",
             "title": "Code",
-            "description": "unauthorized, invalid_request, unsupported_media_type, body_too_large, text_too_large, batch_too_large, body_timeout, not_found, method_not_allowed, starting, overloaded, timeout, internal"
+            "description": "unauthorized, invalid_request, unsupported_media_type, body_too_large, text_too_large, batch_too_large, body_timeout, not_found, method_not_allowed, starting, overloaded, shutting_down, timeout, internal"
           },
           "message": {
             "type": "string",

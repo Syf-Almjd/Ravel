@@ -126,7 +126,7 @@ class VersionOut(_Out):
 class ErrorBody(BaseModel):
     code: str = Field(description="unauthorized, invalid_request, unsupported_media_type, body_too_large, "
                                   "text_too_large, batch_too_large, body_timeout, not_found, method_not_allowed, "
-                                  "starting, overloaded, timeout, internal")
+                                  "starting, overloaded, shutting_down, timeout, internal")
     message: str
     request_id: str
     details: list[dict[str, str]] | None = Field(None, description="for invalid_request: each field and what is wrong")

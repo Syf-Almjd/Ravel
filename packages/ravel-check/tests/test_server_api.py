@@ -2,6 +2,7 @@
 error is JSON of one shape."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -162,6 +163,7 @@ def test_the_request_id_is_the_callers_when_it_is_safe(server):
 
 
 OPENAPI = Path(__file__).resolve().parent.parent / "openapi.json"
+DOCS = Path(__file__).resolve().parents[3] / "docs" / "engine.md"
 
 
 def shape(schema: dict) -> dict:
@@ -191,6 +193,20 @@ def test_the_openapi_schema_is_served_without_a_key_and_is_the_one_in_the_reposi
         assert sorted(served["paths"][path]["post"]["responses"]) == sorted(
             ["200", "400", "401", "408", "413", "415", "422", "500", "503", "504"])
     assert "code points" in served["components"]["schemas"]["FindingOut"]["properties"]["span"]["description"]
+
+
+SERVER = Path(ravel.__file__).resolve().parent / "server"
+CODE_SITES = re.compile(r'error_body\(\s*"(\w+)"|ApiError\(\d{3}, "(\w+)"|= \(\d{3}, "(\w+)"|\d{3}: \("(\w+)"|reply\(request, \d{3}, "(\w+)"')
+
+
+def test_every_error_code_the_server_sends_is_listed_in_the_schema_and_the_docs():
+    sent = {code for path in ("gate.py", "app.py") for match in CODE_SITES.findall((SERVER / path).read_text())
+            for code in match if code}
+    assert {"unauthorized", "body_timeout", "shutting_down", "starting", "internal"} <= sent  # the pattern finds them
+    listed = json.loads(OPENAPI.read_text(encoding="utf-8"))["components"]["schemas"]["ErrorBody"]["properties"]["code"]
+    assert sent <= {code.strip() for code in listed["description"].split(",")}
+    errors_bullet = next(line for line in DOCS.read_text(encoding="utf-8").splitlines() if line.startswith("- **Errors**"))
+    assert all(f"`{code}`" in errors_bullet for code in sent), sorted(c for c in sent if f"`{c}`" not in errors_bullet)
 
 
 @pytest.mark.parametrize("path, body, field", [
