@@ -8,6 +8,8 @@
 
 > **Protect agents, tools, memory, RAG, and execution workflows — without sacrificing Small Language Model (SLM) latency.**
 
+**Only need the checks?** Ravel's check engine is a package of its own, `ravel-security`. It comes as a Python library, an HTTP server with a Docker image, and a TypeScript client. Read [docs/engine.md](docs/engine.md). If you are a coding agent adding it to an app, follow [docs/for-agents.md](docs/for-agents.md).
+
 Ravel is an enterprise-grade runtime security platform designed specifically to safeguard autonomous AI agents and Small Language Models (SLMs). Traditional AI guardrails rely on secondary LLMs (LLM-as-a-judge) that introduce 200–500ms of latency, wiping out the speed advantage of SLMs. 
 
 Ravel solves this through **Selective Compute Defense-in-Depth**: an ultra-fast, multi-stage pipeline that applies sub-millisecond heuristics and calibrated machine learning classifiers, conditionally invoking deep reasoning (Chain-of-Thought) and contrastive layer decoding (DoLa) only when risk or query complexity demands it.
@@ -119,11 +121,11 @@ cd ravel_llm_security
 python3.11 -m venv .venv
 source .venv/bin/activate
 
-# Install dependencies and Ravel's checks (the ravel-check package, which carries the guard model)
+# Install dependencies and Ravel's checks (the ravel-security package in packages/ravel-check, which carries the guard model)
 pip install -r backend/requirements.txt ./packages/ravel-check
 pip install pytest pytest-asyncio httpx ruff
 
-# Seed Vector DB (the guard model ships inside ravel-check; there is nothing to train)
+# Seed Vector DB (the guard model ships inside ravel-security; there is nothing to train)
 python backend/scripts/seed_chromadb.py
 python backend/scripts/generate_templates.py
 
