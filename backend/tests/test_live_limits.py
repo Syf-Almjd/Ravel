@@ -9,7 +9,7 @@ import pytest
 from live import client_for, live_server, login
 
 ROOM = 5  # The account limits the server is given, for conversations and for memories
-SENT = 60
+SENT = 45  # Of each, so that the 90 together stay under the requests that may use the database at once (100)
 
 
 @pytest.fixture
