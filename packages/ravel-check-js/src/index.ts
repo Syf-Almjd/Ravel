@@ -57,6 +57,7 @@ export function failClosed(error: unknown): Verdict {
         category: "unavailable",
         detail: `no verdict: the check failed (${code})`,
         span: null,
+        spanUtf16: null,
         blocks: true,
       },
     ],
