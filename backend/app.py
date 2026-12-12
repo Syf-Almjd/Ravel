@@ -35,6 +35,7 @@ import sys
 # Ensure the backend directory is on the path
 sys.path.insert(0, os.path.dirname(__file__))
 
+import asyncio
 import json
 import logging
 import threading
@@ -184,15 +185,22 @@ app = FastAPI(
     openapi_url="/openapi.json" if config.API_DOCS else None,
 )
 
+BODY_READ_SECONDS = 10  # The longest a body sent without a length (chunked) may take to arrive; past it, 408
+MAX_BODIES_READING = 20  # Chunked bodies read at once; a request with another is answered 503, with Retry-After
+
+
 class BodyLimit:
     """Answers 413 to a request whose body is over the limit before any route runs, so that a route that reads no body
     (a delete, a logout) has no effect either: at once when its Content-Length is over the limit, and, for a body sent
     without a length (chunked), as soon as the part read passes it. Such a body is read here, up to the limit, and
-    then handed to the route."""
+    then handed to the route, which runs only once the whole body has come: a body that takes longer than
+    BODY_READ_SECONDS is answered 408, and a client that goes away before the end of its body gets no route run. At
+    most MAX_BODIES_READING chunked bodies are read at once."""
 
     def __init__(self, app, limit: int):
         self.app = app
         self.limit = limit
+        self.reading = 0  # Chunked bodies being read; only the event loop changes it
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -202,18 +210,39 @@ class BodyLimit:
         if any(not length.isdigit() or len(length) > 18 or int(length) > self.limit for length in lengths):
             await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
             return
-        if not lengths:
-            body, message = bytearray(), {"type": "http.request", "more_body": True}
-            while message["type"] == "http.request" and message.get("more_body"):
-                message = await receive()
-                body += message.get("body", b"")
-                if len(body) > self.limit:
-                    await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
-                    return
-            if message["type"] == "http.request":
-                message = {"type": "http.request", "body": bytes(body), "more_body": False}
-            receive = self.replay(message, receive)
+        if not lengths and any(name == b"transfer-encoding" for name, _ in scope["headers"]):
+            if self.reading >= MAX_BODIES_READING:
+                busy = PlainTextResponse("Service Unavailable", status_code=503, headers={"Retry-After": "5"})
+                await busy(scope, receive, send)
+                return
+            self.reading += 1
+            try:
+                async with asyncio.timeout(BODY_READ_SECONDS):
+                    body = await self.read_body(receive)
+            except TimeoutError:
+                await PlainTextResponse("Request Timeout", status_code=408)(scope, receive, send)
+                return
+            finally:
+                self.reading -= 1
+            if body is None:  # The client went away before the end of its body
+                return
+            if len(body) > self.limit:
+                await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
+                return
+            receive = self.replay({"type": "http.request", "body": body, "more_body": False}, receive)
         await self.app(scope, receive, send)
+
+    async def read_body(self, receive) -> bytes | None:
+        """The body, or its first part over the limit; None when the client goes away before its end."""
+        chunks, size = [], 0
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                return None
+            chunks.append(message.get("body", b""))
+            size += len(chunks[-1])
+            if size > self.limit or not message.get("more_body"):
+                return b"".join(chunks)
 
     @staticmethod
     def replay(first: dict, receive):
@@ -1313,7 +1342,8 @@ def run():
     """Serve on the configured address, without the code reloader (use `uvicorn app:app --reload` to develop)."""
     import uvicorn
 
-    uvicorn.run("app:app", host=config.HOST, port=config.PORT)
+    # At most 500 connections at once (uvicorn answers 503 past it); an idle connection is closed after 5 seconds
+    uvicorn.run("app:app", host=config.HOST, port=config.PORT, limit_concurrency=500, timeout_keep_alive=5)
 
 
 if __name__ == "__main__":

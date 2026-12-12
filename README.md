@@ -135,7 +135,7 @@ python backend/scripts/generate_templates.py
 
 # Launch FastAPI server (set RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD first to have an admin account)
 cd backend
-uvicorn app:app --reload --port 8000
+uvicorn app:app --reload --port 8000 --limit-concurrency 500 --timeout-keep-alive 5
 ```
 
 #### 3. Frontend Setup

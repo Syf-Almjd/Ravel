@@ -4,12 +4,11 @@ the database at once, the server answers 503 with Retry-After, never 500, and /a
 """
 
 import asyncio
-import sys
 import time
 from urllib.parse import urlsplit
 
 import pytest
-from live import client_for, live_server
+from live import allow_many_files, client_for, live_server
 
 import database
 
@@ -20,13 +19,7 @@ HEALTH_WAIT = 5.0  # The longest /api/health may take to answer during the flood
 @pytest.fixture
 def server(tmp_path):
     """The server and this test each need a file handle per connection, more than some systems give by default."""
-    if sys.platform != "win32":
-        import resource
-
-        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-        wanted = 4 * FLOOD if hard == resource.RLIM_INFINITY else min(4 * FLOOD, hard)
-        if soft < wanted:
-            resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+    allow_many_files(4 * FLOOD)
     with live_server(tmp_path, accounts=1) as served:
         yield served
 
