@@ -33,6 +33,19 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def allow_many_files(count: int):
+    """Let this process, and the servers it starts, open `count` files and connections, which some systems don't by
+    default."""
+    if sys.platform == "win32":
+        return
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    wanted = count if hard == resource.RLIM_INFINITY else min(count, hard)
+    if soft < wanted:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+
+
 @contextmanager
 def model_server(delay: float = 0.0):
     """A stand-in for Ollama that answers every prompt after `delay` seconds. Yields its address."""
