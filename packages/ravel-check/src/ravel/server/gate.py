@@ -1,0 +1,139 @@
+"""What every HTTP request passes before the routes: a request id, the API key, the body limit, one log line, and a
+JSON answer for any error the routes did not answer themselves.
+
+The key is checked before any of the body is read, and the body is read here, up to the limit, before the routes see
+it: a body over the limit is answered 413 as soon as its declared length, or the bytes received, pass the limit."""
+
+import hmac
+import json
+import logging
+import re
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+
+from . import logs
+from .settings import Settings
+
+Scope = dict
+Message = dict
+Receive = Callable[[], Awaitable[Message]]
+Send = Callable[[Message], Awaitable[None]]
+
+OPEN_PATHS = frozenset({"/v1/health", "/openapi.json"})  # answered without the API key
+KNOWN_PATHS = OPEN_PATHS | {"/v1/check", "/v1/check/batch", "/v1/version"}
+REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def error_body(code: str, message: str, request_id: str, **extra: object) -> dict:
+    return {"error": {"code": code, "message": message, "request_id": request_id, **extra}}
+
+
+async def send_json(send: Send, status: int, body: dict, headers: list[tuple[bytes, bytes]] = ()) -> None:
+    data = json.dumps(body, ensure_ascii=False).encode()
+    await send({"type": "http.response.start", "status": status,
+                "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(data)).encode()),
+                            *headers]})
+    await send({"type": "http.response.body", "body": data})
+
+
+def header(scope: Scope, name: bytes) -> bytes | None:
+    for key, value in scope.get("headers", ()):
+        if key.lower() == name:
+            return value
+    return None
+
+
+class Gate:
+    def __init__(self, app: Callable, settings: Settings):
+        self.app = app
+        self.settings = settings
+        self.key = settings.api_key.encode()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":  # lifespan
+            await self.app(scope, receive, send)
+            return
+        given = (header(scope, b"x-request-id") or b"").decode("latin-1")
+        request_id = given if REQUEST_ID.fullmatch(given) else uuid.uuid4().hex
+        scope.setdefault("state", {})
+        scope["state"]["request_id"] = request_id
+        scope["state"]["log"] = {}
+        status = 0
+        started = time.perf_counter()
+
+        async def send_with_id(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                message = {**message, "headers": [*message.get("headers", ()), (b"x-request-id", request_id.encode())]}
+            await send(message)
+
+        try:
+            if not self.authorized(scope):
+                await send_json(send_with_id, 401, error_body(
+                    "unauthorized", "a valid API key is needed: send 'Authorization: Bearer <RAVEL_API_KEY>'",
+                    request_id), [(b"www-authenticate", b"Bearer")])
+                return
+            media_type = (header(scope, b"content-type") or b"").split(b";")[0].strip().lower()
+            if scope["method"] == "POST" and media_type != b"application/json":
+                await send_json(send_with_id, 415, error_body(
+                    "unsupported_media_type", "send the body as JSON, with 'Content-Type: application/json'",
+                    request_id))
+                return
+            replay = await self.read_body(scope, receive, send_with_id, request_id)
+            if replay is not None:
+                await self.app(scope, replay, send_with_id)
+        except Exception as error:  # the routes answer every error they expect; this is the last resort
+            if status == 0:
+                await send_json(send_with_id, 500, error_body("internal", "the server failed to answer; the "
+                                                              "log has the request id", request_id))
+            logs.event("unhandled_error", logging.ERROR, request_id=request_id, error_type=type(error).__name__,
+                       error_where=logs.where(error))
+        finally:
+            path = scope["path"] if scope["path"] in KNOWN_PATHS else "other"
+            quiet = path == "/v1/health" and status == 200  # a health probe every few seconds: debug only
+            logs.event("request", logging.DEBUG if quiet else logging.INFO, request_id=request_id,
+                       method=scope["method"], path=path, status=status,
+                       ms=round((time.perf_counter() - started) * 1000, 2), **scope["state"]["log"])
+
+    def authorized(self, scope: Scope) -> bool:
+        if not self.key or scope["path"] in OPEN_PATHS:
+            return True
+        scheme, _, token = (header(scope, b"authorization") or b"").partition(b" ")
+        # compare_digest takes the same time wherever the first difference is, so the key can't be found byte by byte
+        return scheme.lower() == b"bearer" and hmac.compare_digest(token.strip(), self.key)
+
+    async def read_body(self, scope: Scope, receive: Receive, send: Send, request_id: str) -> Receive | None:
+        """The whole body, up to the limit, as a new receive for the app; None when an answer was already sent."""
+        limit = self.settings.max_body_bytes
+        too_large = error_body("body_too_large", f"the request body is over the limit of {limit} bytes",
+                               request_id)
+        declared = header(scope, b"content-length") or b""  # the HTTP server refuses one that is not a number
+        if declared.isdigit() and int(declared) > limit:
+            await send_json(send, 413, too_large, [(b"connection", b"close")])
+            return None
+        chunks, size = [], 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return None
+            chunk = message.get("body", b"")
+            size += len(chunk)
+            if size > limit:
+                await send_json(send, 413, too_large, [(b"connection", b"close")])
+                return None
+            chunks.append(chunk)
+            if not message.get("more_body", False):
+                break
+        body = b"".join(chunks)
+        delivered = False
+
+        async def replay() -> Message:
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()  # after the body: wait for the client to go away, as the server would
+
+        return replay
