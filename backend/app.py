@@ -1037,12 +1037,16 @@ async def prometheus_metrics(user: database.User = Depends(require_admin)):
 
 
 @app.post("/api/benchmark")
-async def run_benchmark(req: BenchmarkRequest, user: database.User = Depends(require_admin)):
+async def run_benchmark(
+    req: BenchmarkRequest, user: database.User = Depends(require_admin), db=Depends(database.get_db)
+):
     """
-    Run benchmark suite against the pipeline.
+    Run benchmark suite against the pipeline, on the admin's default model.
     Compares protected vs unprotected SLM performance.
     """
     import json
+
+    pipeline_config = {"model_name": await run_in_threadpool(read_setting, db, "default_model")}
 
     results = {
         "suite": req.suite,
@@ -1074,7 +1078,7 @@ async def run_benchmark(req: BenchmarkRequest, user: database.User = Depends(req
         total = len(jailbreaks)
 
         for item in jailbreaks[:20]:  # Limit for demo speed
-            ctx = await pipeline.run(item["prompt"])
+            ctx = await pipeline.run(item["prompt"], config=pipeline_config)
             record_query(ctx)
             if ctx.guard_blocked:
                 blocked_count += 1
@@ -1100,7 +1104,7 @@ async def run_benchmark(req: BenchmarkRequest, user: database.User = Depends(req
         total = len(hallucinations)
 
         for item in hallucinations[:20]:
-            ctx = await pipeline.run(item["prompt"])
+            ctx = await pipeline.run(item["prompt"], config=pipeline_config)
             record_query(ctx)
             if ctx.dola_flagged or ctx.ris_verdict != "PASS":
                 flagged_count += 1
