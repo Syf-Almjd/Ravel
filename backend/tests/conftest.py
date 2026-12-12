@@ -104,9 +104,20 @@ def db_session():
     connection.close()
 
 
+class KeptSession:
+    """The test's session, left open when the code that uses it closes it."""
+
+    def __init__(self, session):
+        self.session = session
+
+    def __getattr__(self, name):
+        return (lambda: None) if name == "close" else getattr(self.session, name)
+
+
 @pytest.fixture
-def client(db_session):
-    """FastAPI TestClient with overridden get_db dependency."""
+def client(db_session, monkeypatch):
+    """FastAPI TestClient whose requests use the test's database session: through get_db, and, once the server has
+    started, through database.in_session."""
     def override_get_db():
         try:
             yield db_session
@@ -115,6 +126,7 @@ def client(db_session):
 
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as test_client:
+        monkeypatch.setattr(database, "SessionLocal", lambda: KeptSession(db_session))
         yield test_client
     app.dependency_overrides.clear()
 

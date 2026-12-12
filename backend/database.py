@@ -37,12 +37,12 @@ os.makedirs(DATA_DIR, exist_ok=True)  # Create the data folder if it doesn't exi
 DB_PATH = os.path.join(DATA_DIR, "ravel.db")
 DATABASE_URL = f"sqlite:///{DB_PATH}"  # SQLite connection string (points to a local file)
 
-# At most this many requests use the database at the same time; another is answered 503, with Retry-After, until
-# one of them ends. A request keeps its connection from its first query until it ends, also while it waits for a
-# worker thread or for the model, so the pool keeps a connection for each of them, and one for each of FastAPI's
-# worker threads (anyio's default, 40) for work done outside a request, such as saving the memories taken from a
-# chat. No request then waits for a connection: one that did, holding a thread, could stall the requests that hold
-# the connections and wait for a thread.
+# At most this many requests hold a database session (get_db) at once; another is answered 503, with Retry-After,
+# until one of them ends. Such a request keeps its connection from its first query until it ends, also while it
+# waits for a worker thread, so the pool keeps a connection for each of them, and one for each of FastAPI's worker
+# threads (anyio's default, 40) for the work done with in_session, which opens and closes its session in one thread:
+# the routes that wait on the model, and the work done after a request. No request then waits for a connection: one
+# that did, holding a thread, could stall the requests that hold the connections and wait for a thread.
 MAX_DB_REQUESTS = 100
 WORKER_THREADS = 40
 _db_requests = threading.BoundedSemaphore(MAX_DB_REQUESTS)
@@ -261,6 +261,16 @@ def init_db():
     """Create all tables if they don't exist yet. Called once on server startup."""
     Base.metadata.create_all(bind=engine)
     print("  Database initialized at:", DB_PATH)
+
+
+def in_session(work, *args):
+    """work(db, *args), with a database session of its own that is closed when it returns. Run in a worker thread,
+    for a route that waits on the model between its database steps, and for work done after a request."""
+    db = SessionLocal()
+    try:
+        return work(db, *args)
+    finally:
+        db.close()
 
 
 def get_db():
