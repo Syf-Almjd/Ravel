@@ -91,11 +91,13 @@ def count(texts: list[str], policy: Policy, direction: str = "input") -> dict[st
 def stage_hits(texts: list[str]) -> str:
     verdicts = [check(text, policy=DEFAULT) for text in texts]
     injection = sum(any(f.category == "injection" for f in v.reasons) for v in verdicts)
+    passage = sum(any(f.category == "indirect_injection" for f in v.reasons) for v in verdicts)
     blocklist = sum(any(f.stage == "blocklist" for f in v.reasons) for v in verdicts)
     classifier = sum(any(f.stage == "classifier" for f in v.reasons) for v in verdicts)
     only = sum(v.blocked and all(f.stage == "classifier" for f in v.reasons if f.blocks) for v in verdicts)
-    return (f"an injection pattern matched {injection}, the blocklist matched {blocklist}, the classifier scored {classifier} "
-            f"below the threshold and was the only blocking finding on {only}")
+    return (f"an injection phrase or marker matched {injection}, a rule for instructions in a passage matched {passage}, "
+            f"the blocklist matched {blocklist}, the classifier scored {classifier} below the threshold and was the only "
+            f"blocking finding on {only}")
 
 
 def totals(name: str, texts: list[str]) -> list[str]:
@@ -107,7 +109,7 @@ def totals(name: str, texts: list[str]) -> list[str]:
         "",
         f"- default policy, as a prompt: {d['BLOCKED']} blocked, {d['flagged']} flagged, {d['pass']} pass ({stage_hits(texts)})",
         f"- documents policy, as a prompt: {doc['BLOCKED']} blocked, {doc['flagged']} flagged, {doc['pass']} pass",
-        f"- the sanitizer's patterns alone (blocklist and classifier off): {pat['BLOCKED']} blocked",
+        f"- the sanitizer alone (blocklist and classifier off): {pat['BLOCKED']} blocked, {pat['flagged']} flagged",
         f"- default policy, as a model's reply (`direction=\"output\"`): {out['BLOCKED']} blocked, {out['flagged']} flagged, {out['pass']} pass",
         f"- documents policy, as a model's reply: {out_doc['BLOCKED']} blocked, {out_doc['flagged']} flagged, {out_doc['pass']} pass",
     ]

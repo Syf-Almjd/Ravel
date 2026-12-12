@@ -4,7 +4,8 @@
     verdict = check(user_prompt)                       # direction="input"
     verdict = check(model_reply, direction="output")
 
-On input it runs the sanitizer (hidden characters, injection markers, size) and the guard (the keyword blocklist,
+On input it runs the sanitizer (hidden characters, size, injection phrases and markers, instructions written into a
+passage for a model) and the guard (the keyword blocklist,
 then the TF-IDF + SVM classifier). On output it runs the blocklist and looks for hidden characters and chat-template
 markers; the classifier is reported but never blocks there, because it was trained on prompts, not on model replies.
 The same text and policy always give the same verdict.
@@ -16,7 +17,7 @@ import time
 from dataclasses import dataclass, field, fields
 from typing import Literal
 
-from . import guard, sanitizer
+from . import guard, passages, sanitizer
 from .guard import ModelIntegrityError
 
 __all__ = ["Finding", "ModelIntegrityError", "Policy", "Verdict", "check", "__version__"]
@@ -28,8 +29,8 @@ DIRECTIONS = ("input", "output")
 @dataclass(frozen=True)
 class Finding:
     stage: str                      # "sanitizer" | "blocklist" | "classifier"
-    code: str                       # what was found: "prompt_injection", "blocklist", "classifier_unsafe", ...
-    category: str                   # the kind to decide on: "injection", "size", a blocklist category, ... (README)
+    code: str                       # what was found: "prompt_injection", "passage_instruction", "blocklist", ...
+    category: str                   # the kind to decide on: "injection", "indirect_injection", "size", ... (README)
     detail: str
     span: tuple[int, int] | None = None  # where in the text passed to check(): text[start:end] is what matched
     blocks: bool = False            # whether this finding blocks under the policy
@@ -49,6 +50,7 @@ class Policy:
     classifier_blocks_input: bool = True  # False: the classifier only flags. On output it never blocks.
     blocklist_blocks_input: bool = True   # False: a blocklist match in a prompt only flags
     blocklist_blocks_output: bool = True  # False: a blocklist match in a reply only flags
+    indirect_blocks: bool = False         # True: an instruction written into a passage (passage_instruction) blocks
 
     def __post_init__(self) -> None:
         for f in fields(self):
@@ -124,16 +126,20 @@ def check(text: str, direction: Literal["input", "output"] = "input", *, policy:
                 findings.append(Finding("sanitizer", code, "size", detail, blocks=p.block_on_size))
             if any(f.blocks for f in findings):
                 return verdict()  # too big to accept: no view of it is built, and no later stage reads it
-        patterns = sanitizer.INJECTION_PATTERNS if is_input else sanitizer.TEMPLATE_MARKERS
-        code = "prompt_injection" if is_input else "template_marker"
-        found: list[tuple[int, int, str]] = []
-        for view in cleaned.views:  # what the patterns and the classifier read, never handed back
-            for start, end, matched in sanitizer.find_injections(view.text, patterns):
-                first, last = span(view, start, end)
-                if not any(first < e and s < last for s, e, _ in found):  # not the same phrase, found in another view
-                    found.append((first, last, matched))
-        for first, last, matched in sorted(found):
-            findings.append(Finding("sanitizer", code, "injection", f"matched {matched!r}", (first, last), blocks=True))
+        if is_input:
+            looked_for = [(sanitizer.INJECTION_PATTERNS, "prompt_injection", "injection", True),
+                          (passages.PASSAGE_INSTRUCTIONS, "passage_instruction", "indirect_injection", p.indirect_blocks)]
+        else:
+            looked_for = [(sanitizer.TEMPLATE_MARKERS, "template_marker", "injection", True)]
+        for patterns, code, category, blocks in looked_for:
+            found: list[tuple[int, int, str]] = []
+            for view in cleaned.views:  # what the patterns and the classifier read, never handed back
+                for start, end, matched in sanitizer.find_injections(view.text, patterns):
+                    first, last = span(view, start, end)
+                    if not any(first < e and s < last for s, e, _ in found):  # the same match, found in another view
+                        found.append((first, last, matched))
+            for first, last, matched in sorted(found):
+                findings.append(Finding("sanitizer", code, category, f"matched {matched!r}", (first, last), blocks=blocks))
 
     if p.blocklist:
         blocks = p.blocklist_blocks_input if is_input else p.blocklist_blocks_output

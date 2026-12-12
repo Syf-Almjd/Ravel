@@ -197,11 +197,12 @@ def readme(results: dict) -> str:
         lines.append(f"| {names[key]} | {interval(c['tp'], c['tp'] + c['fn'])} | {interval(c['fp'], c['fp'] + c['tn'])} |")
     if "passage_rules_on_training_split" in results:
         ordinary, attacks = (results["passage_rules_on_training_split"][k] for k in ("ordinary", "attacks"))
-        lines += ["", "The default-policy rows were measured before the rules for injections written into a passage were "
-                  "added (`INDIRECT_INJECTION_PATTERNS` in `sanitizer.py`), and the held-out split was not read again to "
-                  "measure them. Those rules can only add blocks. On the training split, which they were not written "
-                  f"from, they match {ordinary[0]:,} of {ordinary[1]:,} ordinary texts and {attacks[0]:,} of "
-                  f"{attacks[1]:,} attacks."]
+        lines += ["", "The default-policy rows were measured before the rules for instructions written into a passage "
+                  "were added (`ravel/passages.py`), and the held-out split was not read again to measure them. Those "
+                  "rules flag and do not block unless a policy sets `indirect_blocks=True`, so they do not change these "
+                  "rows; with it they could only add blocks. On the training split, which they were not written from, "
+                  f"they match {ordinary[0]:,} of {ordinary[1]:,} ordinary texts and {attacks[0]:,} of {attacks[1]:,} "
+                  "attacks."]
     lines += [
         "",
         "**By source** (held-out split, the classifier alone): for attacks, the share caught; for ordinary texts, the "
@@ -274,16 +275,13 @@ def override(models: Path, reason: str) -> dict:
 
 
 def passage_rules(examples) -> dict[str, list[int]]:
-    """How many texts the rules for injections written into a passage match in any view, of how many, by label."""
-    import re
+    """How many texts the rules for instructions written into a passage match in any view, of how many, by label."""
+    from ravel import passages, sanitizer
 
-    from ravel import sanitizer
-
-    rules = re.compile("|".join(sanitizer.INDIRECT_INJECTION_PATTERNS), re.IGNORECASE)
     out = {"ordinary": [0, 0], "attacks": [0, 0]}
     for e in examples:
         counts = out["attacks" if e.label else "ordinary"]
-        counts[0] += any(rules.search(view.text) for view in sanitizer.clean(e.text).views)
+        counts[0] += any(passages.PASSAGE_INSTRUCTIONS.search(view.text) for view in sanitizer.clean(e.text).views)
         counts[1] += 1
     return out
 
