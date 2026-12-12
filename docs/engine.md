@@ -1,6 +1,6 @@
 # The check engine on its own
 
-Ravel's checks run without the rest of Ravel. They are one package, **`ravel-security`**, and you import it in Python as **`ravel`**. It needs no model server, database or GPU, and makes no network call. It reads a text and answers with a verdict: blocked or not, what it found, and the text to forward.
+Ravel's checks run without the rest of Ravel. They are one package, **`ravel-security`**, and you import it in Python as **`ravel`**. (`pip install ravel` and `npm install ravel` install unrelated projects.) It needs no model server, database or GPU, and makes no network call. It reads a text and answers with a verdict: blocked or not, what it found, and the text to forward.
 
 You can use it in three ways:
 
@@ -12,13 +12,15 @@ You can use it in three ways:
 
 A coding agent adding the engine to a TypeScript app should follow [for-agents.md](for-agents.md), which gives the same steps as direct instructions.
 
-**Before the first release is published**, install from GitHub. Use a tag or a commit in place of `<ref>`:
+**Before the first release is published**, install from GitHub at one commit of `main`. A registry's package is this one only once `npm view ravel-security repository.url` prints `git+https://github.com/Syf-Almjd/Ravel.git`; [for-agents.md](for-agents.md#step-2-find-out-whether-the-release-is-published) has the checks for all three registries.
 
 ```bash
-pip install "ravel-security[server] @ git+https://github.com/Syf-Almjd/Ravel@<ref>#subdirectory=packages/ravel-check"
-docker build -t ravel-security "https://github.com/Syf-Almjd/Ravel.git#<ref>:packages/ravel-check"
-# The TypeScript client: build its package from a clone, then install the .tgz file in your app
-git clone https://github.com/Syf-Almjd/Ravel ravel && cd ravel/packages/ravel-check-js && npm ci && npm pack
+RAVEL_REF=$(git ls-remote https://github.com/Syf-Almjd/Ravel refs/heads/main | cut -f1)
+pip install "ravel-security[server] @ git+https://github.com/Syf-Almjd/Ravel@$RAVEL_REF#subdirectory=packages/ravel-check"
+docker build -t ravel-security "https://github.com/Syf-Almjd/Ravel.git#$RAVEL_REF:packages/ravel-check"
+# The TypeScript client: build its package at the same commit, then install the .tgz file in your app
+git clone https://github.com/Syf-Almjd/Ravel ravel && git -C ravel checkout "$RAVEL_REF"
+(cd ravel/packages/ravel-check-js && npm ci && npm pack)
 ```
 
 ## What it checks, and what it does not
@@ -101,7 +103,9 @@ services:
         condition: service_healthy
 ```
 
-The image runs as a user with no write access to its own code or model files. It has a health check, and it listens on port 8080 on every address of the container. Because of that, it does not start without `RAVEL_API_KEY`, unless you set `RAVEL_ALLOW_NO_KEY=true`.
+The Compose service publishes no port, so check it from inside: `docker compose up -d --wait ravel` waits for its health check, and `docker compose exec ravel ravel-security health` prints `ok`.
+
+The image runs as user and group 10001, with no write access to its own code or model files, and its virtual environment has no pip. Its base is pinned by digest and every Python package in it by hash. It has a health check, and it listens on port 8080 on every address of the container. Because of that, it does not start without `RAVEL_API_KEY`, unless you set `RAVEL_ALLOW_NO_KEY=true`.
 
 ### Routes
 
@@ -130,6 +134,8 @@ curl -s http://127.0.0.1:8080/v1/check -H "Authorization: Bearer $RAVEL_API_KEY"
 ```
 
 The verdict is `ravel.check()`'s verdict, field for field. The API's tests send the same texts and policies to the server and to the library, and compare the two answers.
+
+A finding's `span` is `[start, end)` in `sanitized_text`, counted in Unicode code points, as a Python `str` counts. A JavaScript string counts UTF-16 units, and the two differ once a character outside the Basic Multilingual Plane, such as an emoji, comes first. The TypeScript client adds `spanUtf16` to each finding for that reason.
 
 A request is strict. A field the API doesn't know, a policy field with a typo, or a value of the wrong JSON type is refused with 422 and a `details` list naming the field. A misspelt field is never ignored without a word.
 
@@ -165,6 +171,9 @@ A setting that is not valid stops the server at start-up with a message naming i
 - **Without a key** the server listens on 127.0.0.1 only, and its first log line says so. It refuses to listen on another address without a key unless `RAVEL_ALLOW_NO_KEY=true` is set.
 - **Size limits.** A body over `RAVEL_MAX_BODY_BYTES` gets 413 `body_too_large`, as soon as its declared length or the bytes received pass the limit. A text over `RAVEL_MAX_TEXT_BYTES` gets 413 `text_too_large`, and in a batch the error names the item. A batch with more than `RAVEL_MAX_BATCH` items gets 413 `batch_too_large`. The text limit is 4 times the library's input limit (16,384 bytes), so a text between the two gets the library's verdict: blocked for its size by the default policy, flagged by the documents policy.
 - **Checks run off the event loop**, on `RAVEL_THREADS` threads, with at most `RAVEL_MAX_QUEUE` more waiting. When all are taken, a check gets 503 `overloaded` with `Retry-After: 1` at once, instead of waiting without end. The server keeps answering health while every thread is busy. A check that runs past `RAVEL_CHECK_TIMEOUT` gets 504 `timeout`. Its thread can't be stopped half way, so its place in the pool is given back only when the check ends. A check that times out while still in the queue never runs.
+- **Slow clients.** A connection has `RAVEL_HEADER_TIMEOUT` to send a request's headers, from when it opens and again after each answer, and is closed after that. Headers still incomplete past 16 KB are refused. A request then has `RAVEL_BODY_TIMEOUT` to send its whole body, however slowly the bytes come, and is answered 408 `body_timeout` after that, and its connection closed. An idle kept-alive connection is closed after 5 s. A process serves at most `RAVEL_MAX_CONNECTIONS` connections; a request on one past that gets a plain-text 503 from uvicorn. The server takes no WebSocket.
+- **Refused before the body is read.** While the server is starting, or when every thread and queue place is taken, a check is answered 503 `starting` or `overloaded` before its body is read.
+- **Stopping.** On SIGTERM (`docker stop`), the server stops accepting connections and waits up to `RAVEL_SHUTDOWN_TIMEOUT` for open requests. A request still sending its body after that is answered 503 `shutting_down`, and the server exits; in the image, with exit code 0. With the defaults, `docker stop` during a stalled request ends the container in about 5 s, before Docker's 10 s kill.
 - **Start-up.** The classifier is loaded, verified and used once before the server accepts a connection. This has no time limit, so the first real check never pays for it. Until then, health answers 503 `starting`, and so does every check. A model file that fails verification stops the server before it listens.
 - **Errors** are JSON: `{"error": {"code", "message", "request_id"}}`. The codes are `unauthorized` (401), `invalid_request` (422 with `details`, or 400 for a body that can't be read as JSON), `unsupported_media_type` (415; the body must be `application/json`), `body_too_large`, `text_too_large` and `batch_too_large` (413), `body_timeout` (408), `not_found` (404), `method_not_allowed` (405), `starting`, `overloaded` and `shutting_down` (503), `timeout` (504) and `internal` (500). A request the HTTP layer itself can't parse, such as a `Content-Length` that isn't a number, gets a plain-text 400 from uvicorn, and a connection past `RAVEL_MAX_CONNECTIONS` gets a plain-text 503.
 - **Request ids.** Every answer has an `X-Request-ID` header. It is the id the request sent, when that id is 1 to 64 of `A-Z a-z 0-9 . _ -`, and a new one otherwise. Errors repeat it in `request_id`.
@@ -192,15 +201,16 @@ const verdict = await ravel.check(prompt).catch(failClosed);       // fail close
 if (verdict.blocked) return refuse(verdict.reasons.map((r) => r.category));
 const answer = await model(verdict.sanitized_text);
 
-const docs = await ravel.checkBatch(passages, { policy: "documents" });
+const docs = await ravel.checkMany(passages, { policy: "documents" });   // any number, in batches the server accepts
 const reply = await ravel.check(answer, { direction: "output" }).catch(failClosed);
 ```
 
 | Method | Answers |
 |---|---|
 | `check(text, { direction?, policy?, signal?, requestId? })` | a `Verdict` |
-| `checkBatch(items, { direction?, policy?, ... })` | `Verdict[]`, in order. An item is a string or `{ text, direction?, policy? }`, and an item's own fields win over the shared ones |
-| `health()` | `{ status: "ok" }`, or `{ status: "starting" }` while the classifier loads |
+| `checkBatch(items, { direction?, policy?, ... })` | `Verdict[]`, in order, from one request: at most 64 items and 1 MiB with the server's defaults. An item is a string or `{ text, direction?, policy? }`, and an item's own fields win over the shared ones |
+| `checkMany(items, { direction?, policy?, maxBatch?, maxBodyBytes?, ... })` | `Verdict[]`, in order, for any number of items. It sends requests of at most 64 items and 768 KiB of UTF-8 JSON, and splits one the server still refuses as too large. A text too large on its own gets a verdict that blocks (stage `client`, code `too_large`, category `size`), not an error. Any other error rejects the call |
+| `health()` | `{ status: "ok" }`, or `{ status: "starting" }` while the classifier loads. Any other answer, such as a 503 from a proxy or from the connection limit, rejects |
 | `version()` | `{ version, model_sha, api }` |
 
 Every failure is a typed error, and every one of them is a `RavelError` with a `code`, and a `status` and `requestId` when the server answered:
@@ -209,12 +219,14 @@ Every failure is a typed error, and every one of them is a `RavelError` with a `
 |---|---|
 | `RavelAuthError` | 401: no key, or the wrong one |
 | `RavelUnavailableError` | 503 `starting` or `overloaded`, 504 `timeout`. Has `retryAfterSeconds` |
-| `RavelApiError` | Any other error answer: 422 `invalid_request`, 413 `text_too_large`, ... |
+| `RavelApiError` | Any other error answer: 422 `invalid_request`, 413 `text_too_large`, ... For a 422, `details` lists each field that is not valid |
 | `RavelTimeoutError` | No answer within `timeoutMs` (default 5000) |
 | `RavelConnectionError` | The server can't be reached. The cause is in `cause` |
 | `RavelResponseError` | A 2xx answer that is not a verdict, such as a proxy's page. The client never turns such an answer into a verdict |
 
-A wrong argument is a `TypeError`. A call cancelled through its `AbortSignal` rejects with the signal's reason. No error carries the checked text, and the API key is kept in a private field, so printing the client doesn't show it.
+A wrong argument is a `TypeError`. A call cancelled through its `AbortSignal` rejects with the signal's reason. The client does not follow redirects, so a text is never sent on to another address. No error carries the checked text, and the API key is kept in a private field, so printing the client doesn't show it. Every optional option also takes `undefined`, so `apiKey: process.env.RAVEL_API_KEY` compiles with `exactOptionalPropertyTypes` on.
+
+Each finding has `span`, in code points as the server sends it, and `spanUtf16`, the same place in UTF-16 units: `verdict.sanitized_text.slice(...finding.spanUtf16)` is the text it is about.
 
 ## Policies
 
@@ -275,7 +287,9 @@ A batch of 32 passages took 84 ms. On short prompts, one worker did 367 checks/s
 | A passage, documents policy | 1,716 | 5.32 | 7.47 | 3.61 |
 | A 16 KB text, documents policy | 15,750 | 15.83 | 17.82 | 13.41 |
 
-A batch of 32 passages took 106 ms. One worker did 248 checks/s for one client and 290 for 8. The image is about 130 MB.
+A batch of 32 passages took 106 ms. One worker did 248 checks/s for one client and 290 for 8.
+
+The image is about 128 MB to download (compressed) and about 440 MB on disk once unpacked, measured on arm64 with `docker image inspect` and `du` in the container. The `Engine image` check prints both for amd64 on every pull request.
 
 These are one machine's numbers. Run the script on yours. Its `--url` and `--key` options measure a server that is already running.
 
