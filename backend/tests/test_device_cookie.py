@@ -15,6 +15,7 @@ import auth
 import middleware
 
 GOOD = "a-long-passphrase"
+NEW = "another-passphrase"
 OWNER = "owner@example.com"
 STRANGERS = [f"203.0.113.{n}" for n in range(1, 30)]
 YEAR = 365 * 24 * 3600
@@ -23,7 +24,7 @@ YEAR = 365 * 24 * 3600
 @pytest.fixture(autouse=True)
 def quick_password_check(monkeypatch):
     """bcrypt is slow on purpose; these tests try many passwords, and what they check comes before or after it."""
-    monkeypatch.setattr(auth, "_verify_password", lambda password, hashed: password == GOOD)
+    monkeypatch.setattr(auth, "_verify_password", lambda password, hashed: password in (GOOD, NEW))
 
 
 @pytest.fixture
@@ -121,12 +122,13 @@ def test_a_cookie_that_was_changed_counts_as_no_cookie(client, owner, from_addre
     assert login(client, GOOD, cookie=cookie).status_code == 200
 
 
-def test_the_cookie_is_the_account_id_when_it_was_given_and_their_hmac_made_with_the_server_secret(
+def test_the_cookie_is_the_account_id_when_it_was_given_and_an_hmac_made_with_the_server_secret(
     client, owner, db_session, clock
 ):
+    """The HMAC is of the account id, when the cookie was given and the account's password hash."""
     cookie = device_cookie(login(client, GOOD))
     user = db_session.query(auth.User).filter_by(email=OWNER).one()
-    message = f"ravel-device:{user.id}:1000".encode()
+    message = f"ravel-device:{user.id}:1000:{user.password_hash}".encode()
     assert cookie == f"{user.id}.1000.{hmac.new(middleware.JWT_SECRET.encode(), message, hashlib.sha256).hexdigest()}"
 
 
@@ -168,3 +170,24 @@ def test_under_attack_the_password_can_be_changed_from_a_browser_that_logged_in_
     assert client.put("/api/auth/me", json=change, headers=headers).status_code == 429
     client.cookies.set(middleware.DEVICE_COOKIE, cookie)
     assert client.put("/api/auth/me", json=change, headers=headers).status_code == 200
+
+
+def test_a_new_password_ends_the_cookies_given_before_it_and_the_browser_that_set_it_gets_a_new_one(
+    client, owner, from_address
+):
+    from_address("192.0.2.7")
+    other_browser = device_cookie(login(client, GOOD))
+    from_address("192.0.2.9")
+    resp = login(client, GOOD)
+    cookie, headers = device_cookie(resp), {"Authorization": f"Bearer {resp.json()['token']}"}
+    client.cookies.clear()
+    client.cookies.set(middleware.DEVICE_COOKIE, cookie)
+    changed = client.put("/api/auth/me", json={"current_password": GOOD, "new_password": NEW}, headers=headers)
+    assert changed.status_code == 200
+    new_cookie = device_cookie(changed)
+    attack(client, from_address)
+    for n, old in enumerate((cookie, other_browser)):
+        from_address(f"198.51.100.{n + 10}")
+        assert login(client, NEW, cookie=old).status_code == 429
+    from_address("198.51.100.20")
+    assert login(client, NEW, cookie=new_cookie).status_code == 200

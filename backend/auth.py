@@ -248,7 +248,7 @@ def register(body: RegisterRequest, request: Request, response: Response, db: DB
     session = SessionModel(token_jti=jti, user_id=user.id, expires_at=exp)
     db.add(session)
     db.commit()
-    give_device_cookie(response, request, user.id)
+    give_device_cookie(response, request, user)
 
     return AuthResponse(
         user=_user_to_response(user),
@@ -266,7 +266,7 @@ def login(body: LoginRequest, request: Request, response: Response, db: DBSessio
     address = client_address(request)
     check_rate_limit(address)
     user = db.query(User).filter_by(email=email).first()
-    started = start_login_attempt(email, address, known_device=user is not None and known_device(request, user.id))
+    started = start_login_attempt(email, address, known_device=user is not None and known_device(request, user))
 
     # Check the password against the stored hash; the attempt counts as a failed login until it is found correct.
     # An unknown email is checked against a stand-in hash, so that both answers take the same time.
@@ -290,7 +290,7 @@ def login(body: LoginRequest, request: Request, response: Response, db: DBSessio
     session = SessionModel(token_jti=jti, user_id=user.id, expires_at=exp)
     db.add(session)
     db.commit()
-    give_device_cookie(response, request, user.id)
+    give_device_cookie(response, request, user)
 
     return AuthResponse(
         user=_user_to_response(user),
@@ -321,12 +321,14 @@ def get_profile(user: User = Depends(require_auth)):
 def update_profile(
     body: UpdateProfileRequest,
     request: Request,
+    response: Response,
     user: User = Depends(require_auth),
     db: DBSession = Depends(get_db),
 ):
     """Update the current user's display name, avatar initials, or password.
 
-    A new password ends every other session of the account; the session that made the change stays."""
+    A new password ends every other session of the account and every device cookie given before it; the session
+    that made the change stays, and its browser is given a new device cookie."""
     # Update display name if provided
     if body.display_name:
         user.display_name = body.display_name.strip()
@@ -344,7 +346,7 @@ def update_profile(
         # The same limits as a login: per address, and a wait on the account after failed checks
         address = client_address(request)
         check_rate_limit(address)
-        started = start_login_attempt(user.email, address, known_device=known_device(request, user.id))
+        started = start_login_attempt(user.email, address, known_device=known_device(request, user))
         if not _verify_password(body.current_password, user.password_hash):
             raise HTTPException(400, "Current password is incorrect")
         login_succeeded(user.email, address, started)
@@ -358,5 +360,7 @@ def update_profile(
 
     db.commit()
     db.refresh(user)
+    if body.new_password:
+        give_device_cookie(response, request, user)
 
     return _user_to_response(user)

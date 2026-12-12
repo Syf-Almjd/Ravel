@@ -215,37 +215,39 @@ def login_succeeded(account: str, address: str, started: float):
 
 # ─── Device cookie ───────────────────────────────────────────
 # A login gives the browser a cookie that says it has logged in to this account: the account's id, when it was
-# given, and an HMAC of both made with the server's secret. It is HttpOnly and SameSite=Strict, sent only to
-# /api/auth, and kept for a year.
+# given, and an HMAC of both and of the account's password hash, made with the server's secret, so that setting a
+# new password ends every cookie given before it. It is HttpOnly and SameSite=Strict, sent only to /api/auth, and
+# kept for a year.
 
 DEVICE_COOKIE = "ravel_device"
 DEVICE_COOKIE_PATH = "/api/auth"
 DEVICE_MAX_AGE = 365 * 24 * 3600  # Seconds
 
 
-def _device_mac(user_id: str, issued: int) -> str:
-    return hmac.new(JWT_SECRET.encode(), f"ravel-device:{user_id}:{issued}".encode(), hashlib.sha256).hexdigest()
+def _device_mac(user: User, issued: int) -> str:
+    message = f"ravel-device:{user.id}:{issued}:{user.password_hash}"
+    return hmac.new(JWT_SECRET.encode(), message.encode(), hashlib.sha256).hexdigest()
 
 
-def give_device_cookie(response: Response, request: Request, user_id: str):
+def give_device_cookie(response: Response, request: Request, user: User):
     """Give the browser the device cookie of this account; Secure when the request came over HTTPS."""
     issued = int(time.time())
     response.set_cookie(
-        DEVICE_COOKIE, f"{user_id}.{issued}.{_device_mac(user_id, issued)}", max_age=DEVICE_MAX_AGE,
+        DEVICE_COOKIE, f"{user.id}.{issued}.{_device_mac(user, issued)}", max_age=DEVICE_MAX_AGE,
         path=DEVICE_COOKIE_PATH, httponly=True, samesite="strict", secure=request.url.scheme == "https",
     )
 
 
-def known_device(request: Request, user_id: str) -> bool:
-    """Whether the request carries a device cookie, still in date, that this server made for this account.
-    A cookie in any other form counts as no cookie."""
+def known_device(request: Request, user: User) -> bool:
+    """Whether the request carries a device cookie, still in date, that this server made for this account since its
+    password was last set. A cookie in any other form counts as no cookie."""
     parts = request.cookies.get(DEVICE_COOKIE, "").split(".")
-    if len(parts) != 3 or parts[0] != user_id or not re.fullmatch(r"[1-9][0-9]{0,11}", parts[1]):
+    if len(parts) != 3 or parts[0] != user.id or not re.fullmatch(r"[1-9][0-9]{0,11}", parts[1]):
         return False
     if not re.fullmatch(r"[0-9a-f]{64}", parts[2]):
         return False
     issued = int(parts[1])
-    return 0 <= time.time() - issued < DEVICE_MAX_AGE and hmac.compare_digest(parts[2], _device_mac(user_id, issued))
+    return 0 <= time.time() - issued < DEVICE_MAX_AGE and hmac.compare_digest(parts[2], _device_mac(user, issued))
 
 
 # ─── FastAPI Dependencies ────────────────────────────────────
