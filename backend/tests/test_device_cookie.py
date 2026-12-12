@@ -4,6 +4,8 @@ failed logins that every address waits, that browser does not wait, unless its o
 the limits on its address still apply.
 """
 
+import hashlib
+import hmac
 import sys
 
 import pytest
@@ -95,9 +97,12 @@ def test_the_cookie_of_another_account_does_not_count(client, owner, from_addres
 
 def tampered(cookie):
     user_id, issued, mac = cookie.split(".")
+    yield f"{user_id}.{int(issued) - 1}.{mac}"
     yield f"{user_id}.{int(issued) + 1}.{mac}"
+    yield f"{user_id}.0{issued}.{mac}"
     yield f"{user_id}.{issued}.{mac[:-1]}{'0' if mac[-1] != '0' else '1'}"
     yield f"{user_id}.{issued}.{mac.upper()}"
+    yield f"{user_id}.{issued}.{mac[:-1]}é"
     yield f"{user_id}.{issued}"
     yield f"{user_id}.{issued}.{mac}.x"
     yield f"{user_id}.{'9' * 5000}.{mac}"
@@ -105,13 +110,24 @@ def tampered(cookie):
     yield ""
 
 
-def test_a_cookie_that_was_changed_does_not_count(client, owner, from_address):
+def test_a_cookie_that_was_changed_counts_as_no_cookie(client, owner, from_address):
     from_address("192.0.2.9")
     cookie = device_cookie(login(client, GOOD))
     attack(client, from_address)
-    from_address("192.0.2.2")
-    for changed in tampered(cookie):
+    for n, changed in enumerate(tampered(cookie)):
+        from_address(f"198.51.100.{n + 10}")  # Each from its own address, which has tried nothing yet
         assert login(client, GOOD, cookie=changed).status_code == 429, changed
+    from_address("198.51.100.200")
+    assert login(client, GOOD, cookie=cookie).status_code == 200
+
+
+def test_the_cookie_is_the_account_id_when_it_was_given_and_their_hmac_made_with_the_server_secret(
+    client, owner, db_session, clock
+):
+    cookie = device_cookie(login(client, GOOD))
+    user = db_session.query(auth.User).filter_by(email=OWNER).one()
+    message = f"ravel-device:{user.id}:1000".encode()
+    assert cookie == f"{user.id}.1000.{hmac.new(middleware.JWT_SECRET.encode(), message, hashlib.sha256).hexdigest()}"
 
 
 def test_a_cookie_a_year_old_does_not_count(client, owner, from_address, clock):

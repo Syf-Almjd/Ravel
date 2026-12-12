@@ -237,9 +237,12 @@ def give_device_cookie(response: Response, request: Request, user_id: str):
 
 
 def known_device(request: Request, user_id: str) -> bool:
-    """Whether the request carries a device cookie, still in date, that this server made for this account."""
+    """Whether the request carries a device cookie, still in date, that this server made for this account.
+    A cookie in any other form counts as no cookie."""
     parts = request.cookies.get(DEVICE_COOKIE, "").split(".")
-    if len(parts) != 3 or parts[0] != user_id or not re.fullmatch(r"[0-9]{1,12}", parts[1]):
+    if len(parts) != 3 or parts[0] != user_id or not re.fullmatch(r"[1-9][0-9]{0,11}", parts[1]):
+        return False
+    if not re.fullmatch(r"[0-9a-f]{64}", parts[2]):
         return False
     issued = int(parts[1])
     return 0 <= time.time() - issued < DEVICE_MAX_AGE and hmac.compare_digest(parts[2], _device_mac(user_id, issued))
