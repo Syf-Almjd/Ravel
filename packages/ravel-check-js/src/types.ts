@@ -1,0 +1,107 @@
+/** Where a text sits in a conversation: "input" for a user's prompt or a retrieved document, "output" for a model's reply. */
+export type Direction = "input" | "output";
+
+/** One thing a check found. Mirrors `ravel.Finding` in Python. */
+export interface Finding {
+  /** The stage that found it. "client" appears only in a verdict made by `failClosed()`. */
+  stage: "sanitizer" | "blocklist" | "classifier" | "client";
+  /** What was found: "prompt_injection", "template_marker", "blocklist", "classifier_unsafe", "payload_too_large", ... */
+  code: string;
+  /** What to decide on: "injection", "size", "hidden_characters", "malformed_text", "classifier_score", or a blocklist category. */
+  category: string;
+  /** A short description. It can quote the text, so treat it like the text: don't log it. */
+  detail: string;
+  /** [start, end) in `sanitized_text`, when the finding has a place. */
+  span: [number, number] | null;
+  /** Whether this finding blocks under the policy. */
+  blocks: boolean;
+}
+
+/** A check's answer. Mirrors `ravel.Verdict` in Python, field for field. */
+export interface Verdict {
+  /** At least one finding blocks under the policy. */
+  blocked: boolean;
+  /** There are findings and none of them blocks. Always false when `blocked` is true. */
+  flagged: boolean;
+  /** The findings, in the order the stages ran. */
+  reasons: Finding[];
+  /** The text to forward: the text with invisible characters removed. Forward this, not the original. */
+  sanitized_text: string;
+  /** `{ classifier_safe: P(safe) }` when the classifier ran, else `{}`. */
+  scores: { classifier_safe?: number };
+  /** The ravel-security version that checked the text ("" in a verdict made by `failClosed()`). */
+  version: string;
+  /** The classifier model that scored the text; "" when the classifier did not run. */
+  model_sha: string;
+  /** How long the check took on the server, in milliseconds. */
+  ms: number;
+}
+
+/**
+ * A named policy. "default" is Ravel's own behaviour. "documents" is for retrieved documents, passages and clinical
+ * text: it blocks only on injection phrases and chat-template markers, and flags blocklist words, low classifier
+ * scores and oversize texts instead of blocking them.
+ */
+export type PolicyPreset = "default" | "documents";
+
+/** The fields of `ravel.Policy`. A field left out keeps the base policy's value. */
+export interface PolicyFields {
+  sanitizer?: boolean;
+  blocklist?: boolean;
+  classifier?: boolean;
+  /** The classifier objects when P(safe) is below this; 0 to 1. */
+  classifier_threshold?: number;
+  /** Input size limits, measured on the cleaned text; integers of at least 1. */
+  max_bytes?: number;
+  max_words?: number;
+  block_on_size?: boolean;
+  classifier_blocks_input?: boolean;
+  blocklist_blocks_input?: boolean;
+  blocklist_blocks_output?: boolean;
+}
+
+/** A policy: a preset's name, or a base preset with the fields that differ from it. */
+export type Policy = PolicyPreset | (PolicyFields & { base?: PolicyPreset });
+
+export interface RequestOptions {
+  /** Cancels the request. The promise then rejects with the signal's reason. */
+  signal?: AbortSignal;
+  /** Sent as X-Request-ID, so a log line on the server can be matched to this call. 1 to 64 of A-Z a-z 0-9 . _ - */
+  requestId?: string;
+}
+
+export interface CheckOptions extends RequestOptions {
+  /** Default "input". */
+  direction?: Direction;
+  /** Default: the server's "default" policy. */
+  policy?: Policy;
+}
+
+/** One text of a batch. Its direction and policy, when left out, are the ones given to `checkBatch()`. */
+export interface BatchItem {
+  text: string;
+  direction?: Direction;
+  policy?: Policy;
+}
+
+export interface Health {
+  /** "starting" while the server is still loading its classifier. */
+  status: "ok" | "starting";
+}
+
+export interface VersionInfo {
+  version: string;
+  model_sha: string;
+  api: "v1";
+}
+
+export interface RavelClientOptions {
+  /** Where the server is, e.g. "http://127.0.0.1:8080" or "http://ravel:8080". A path prefix is kept. */
+  baseUrl: string;
+  /** The server's RAVEL_API_KEY, sent as `Authorization: Bearer <apiKey>`. */
+  apiKey?: string;
+  /** How long one call may take, in milliseconds, before it fails with RavelTimeoutError. Default 5000. */
+  timeoutMs?: number;
+  /** A fetch to use instead of the global one. */
+  fetch?: typeof fetch;
+}
