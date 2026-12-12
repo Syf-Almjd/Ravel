@@ -21,6 +21,7 @@ from database import Session as SessionModel
 from database import User, get_db
 from middleware import (
     check_rate_limit,
+    clear_device_cookie,
     create_jwt,
     give_device_cookie,
     known_device,
@@ -299,8 +300,9 @@ def login(body: LoginRequest, request: Request, response: Response, db: DBSessio
 
 
 @router.post("/logout")
-def logout(request: Request, user: User = Depends(require_auth), db: DBSession = Depends(get_db)):
-    """Log out by revoking this session, so its token can't be used again. Answers 500 when it could not be revoked."""
+def logout(request: Request, response: Response, user: User = Depends(require_auth), db: DBSession = Depends(get_db)):
+    """Log out by revoking this session, so its token can't be used again, and clear the browser's device cookie.
+    Answers 500 when the session could not be revoked."""
     try:
         revoked = db.query(SessionModel).filter_by(token_jti=request.state.session_jti).update({SessionModel.revoked: True})
         db.commit()
@@ -308,6 +310,7 @@ def logout(request: Request, user: User = Depends(require_auth), db: DBSession =
         revoked = 0  # Nothing was committed; the request's database session is closed, and so rolled back, after it
     if revoked != 1:
         raise HTTPException(500, "Logging out failed: the session could not be ended. Try again.")
+    clear_device_cookie(response, request)
     return {"message": "Logged out successfully"}
 
 

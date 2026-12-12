@@ -1,7 +1,7 @@
 """
 A browser that has logged in to an account before has a signed device cookie for it. When the account has had so many
-failed logins that every address waits, that browser does not wait, unless its own address has failed on the account;
-the limits on its address still apply.
+failed logins that every address waits, that browser waits only from a higher count, or when its own address has failed
+on the account; the limits on its address still apply. Logging out clears the cookie, and a new password ends it.
 """
 
 import hashlib
@@ -191,3 +191,25 @@ def test_a_new_password_ends_the_cookies_given_before_it_and_the_browser_that_se
         assert login(client, NEW, cookie=old).status_code == 429
     from_address("198.51.100.20")
     assert login(client, NEW, cookie=new_cookie).status_code == 200
+
+
+def test_a_browser_with_the_cookie_waits_too_from_a_hundred_failed_logins(client, owner, from_address):
+    from_address("192.0.2.9")
+    cookie = device_cookie(login(client, GOOD))
+    for n in range(middleware.LOGIN_DEVICE_ATTACK_FAILURES - 1):
+        middleware.record_failed_login(OWNER, f"10.1.{n // 250}.{n % 250}")
+    from_address("198.51.100.10")
+    assert login(client, GOOD, cookie=cookie).status_code == 200
+    middleware.record_failed_login(OWNER, "10.2.0.1")
+    from_address("198.51.100.11")
+    assert login(client, GOOD, cookie=cookie).status_code == 429
+
+
+def test_logging_out_clears_the_cookie(client, owner):
+    resp = login(client, GOOD)
+    headers = {"Authorization": f"Bearer {resp.json()['token']}"}
+    out = client.post("/api/auth/logout", headers=headers)
+    assert out.status_code == 200
+    header = out.headers["set-cookie"].lower().split("; ")
+    assert header[0] == f'{middleware.DEVICE_COOKIE}=""' and "max-age=0" in header and "path=/api/auth" in header
+    assert middleware.DEVICE_COOKIE not in client.cookies
