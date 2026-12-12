@@ -194,6 +194,7 @@ def test_a_new_password_ends_the_cookies_given_before_it_and_the_browser_that_se
 
 
 def test_a_browser_with_the_cookie_waits_too_from_a_hundred_failed_logins(client, owner, from_address):
+    assert middleware.LOGIN_DEVICE_ATTACK_FAILURES == 100
     from_address("192.0.2.9")
     cookie = device_cookie(login(client, GOOD))
     for n in range(middleware.LOGIN_DEVICE_ATTACK_FAILURES - 1):
@@ -213,3 +214,10 @@ def test_logging_out_clears_the_cookie(client, owner):
     header = out.headers["set-cookie"].lower().split("; ")
     assert header[0] == f'{middleware.DEVICE_COOKIE}=""' and "max-age=0" in header and "path=/api/auth" in header
     assert middleware.DEVICE_COOKIE not in client.cookies
+
+
+def test_changing_only_the_name_gives_no_new_cookie(client, owner):
+    resp = login(client, GOOD)
+    headers = {"Authorization": f"Bearer {resp.json()['token']}"}
+    changed = client.put("/api/auth/me", json={"display_name": "New Name"}, headers=headers)
+    assert changed.status_code == 200 and "set-cookie" not in changed.headers
