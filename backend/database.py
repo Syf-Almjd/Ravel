@@ -5,8 +5,10 @@ Defines all tables and provides session management for the API.
 """
 
 import os
+import threading
 from datetime import UTC, datetime
 
+from fastapi import HTTPException
 from sqlalchemy import (
     Boolean,
     Column,
@@ -35,19 +37,22 @@ os.makedirs(DATA_DIR, exist_ok=True)  # Create the data folder if it doesn't exi
 DB_PATH = os.path.join(DATA_DIR, "ravel.db")
 DATABASE_URL = f"sqlite:///{DB_PATH}"  # SQLite connection string (points to a local file)
 
-# Route handlers run their database work in FastAPI's worker threads, this many (the app sets the thread limit).
-# A request keeps its connection from its first query until it ends, also while it waits for a thread, so the
-# pool keeps a connection for each worker thread and never makes a request wait for one: past that it opens
-# another (an SQLite connection is a file handle). A thread waiting on a connection held by a request that is
-# itself waiting for a thread could otherwise stall every request.
+# At most this many requests use the database at the same time; another is answered 503, with Retry-After, until
+# one of them ends. A request keeps its connection from its first query until it ends, also while it waits for a
+# worker thread or for the model, so the pool keeps a connection for each of them, and one for each of FastAPI's
+# worker threads (anyio's default, 40) for work done outside a request, such as saving the memories taken from a
+# chat. No request then waits for a connection: one that did, holding a thread, could stall the requests that hold
+# the connections and wait for a thread.
+MAX_DB_REQUESTS = 100
 WORKER_THREADS = 40
+_db_requests = threading.BoundedSemaphore(MAX_DB_REQUESTS)
 
 # The engine is SQLAlchemy's connection to the database
 engine = create_engine(
     DATABASE_URL,
     connect_args={"check_same_thread": False},  # Needed for SQLite + FastAPI (multi-threaded)
-    pool_size=WORKER_THREADS,
-    max_overflow=-1,  # No limit: a request never waits for a connection
+    pool_size=MAX_DB_REQUESTS,
+    max_overflow=WORKER_THREADS,
     echo=False,  # Set to True to see all SQL queries printed (useful for debugging)
 )
 
@@ -260,9 +265,15 @@ def init_db():
 
 def get_db():
     """FastAPI dependency that provides a database session per request.
-    Usage: `db: DBSession = Depends(get_db)` in route handlers."""
-    db = SessionLocal()
+    Usage: `db: DBSession = Depends(get_db)` in route handlers.
+    Answers 503, with Retry-After, when MAX_DB_REQUESTS requests already have one."""
+    if not _db_requests.acquire(blocking=False):
+        raise HTTPException(503, "The server is busy. Try again in a few seconds.", headers={"Retry-After": "5"})
     try:
-        yield db     # Give the session to the route handler
+        db = SessionLocal()
+        try:
+            yield db     # Give the session to the route handler
+        finally:
+            db.close()   # Always close the session when done (even if error occurs)
     finally:
-        db.close()   # Always close the session when done (even if error occurs)
+        _db_requests.release()
