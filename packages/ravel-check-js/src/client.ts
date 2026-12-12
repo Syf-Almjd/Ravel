@@ -108,15 +108,15 @@ export class RavelClient {
     return verdicts;
   }
 
-  /** "ok" once the server has loaded its classifier, "starting" before. Rejects when the server can't be reached. */
+  /**
+   * "ok" once the server has loaded its classifier, "starting" while it loads. Any other answer, a 503 from a
+   * proxy or from the server's connection limit included, rejects with its error.
+   */
   async health(options: RequestOptions = {}): Promise<Health> {
-    try {
-      const { json } = await this.#request("GET", "/v1/health", undefined, options);
-      if ((json as Health).status === "ok") return { status: "ok" };
-    } catch (error) {
-      if (error instanceof RavelUnavailableError && error.status === 503) return { status: "starting" };
-      throw error;
-    }
+    const starting = (status: number, json: unknown) => status === 503 && (json as Partial<Health>)?.status === "starting";
+    const { json } = await this.#request("GET", "/v1/health", undefined, options, starting);
+    const status = (json as Partial<Health>).status;
+    if (status === "ok" || status === "starting") return { status };
     throw new RavelResponseError("the server's health answer is not a Ravel one", { code: "bad_response" });
   }
 
@@ -161,6 +161,7 @@ export class RavelClient {
     path: string,
     body: unknown,
     options: RequestOptions,
+    accept?: (status: number, json: unknown) => boolean, // an error status that is an answer here, not an error
   ): Promise<{ json: unknown; requestId: string | undefined }> {
     const signal = options.signal;
     signal?.throwIfAborted?.();
@@ -183,6 +184,7 @@ export class RavelClient {
         method,
         headers,
         signal: controller.signal,
+        redirect: "error", // a text to check is never sent on to another address
       };
       if (body !== undefined) init.body = JSON.stringify(body);
       const response = await this.#fetch(this.baseUrl + path, init);
@@ -194,7 +196,9 @@ export class RavelClient {
       } catch {
         json = undefined;
       }
-      if (!response.ok) throw apiError(response.status, json, requestId, response.headers.get("retry-after"));
+      if (!response.ok && !accept?.(response.status, json)) {
+        throw apiError(response.status, json, requestId, response.headers.get("retry-after"));
+      }
       if (json === undefined || json === null || typeof json !== "object") {
         throw new RavelResponseError(`the server's answer (HTTP ${response.status}) is not JSON`, {
           code: "bad_response",
@@ -275,7 +279,8 @@ function requireText(text: unknown, name: string): string {
 }
 
 function apiError(status: number, json: unknown, requestId: string | undefined, retryAfter: string | null): RavelApiError {
-  const error = (json as { error?: { code?: unknown; message?: unknown; request_id?: unknown } } | undefined)?.error;
+  const error = (json as { error?: { code?: unknown; message?: unknown; request_id?: unknown; details?: unknown } } | undefined)
+    ?.error;
   const code = typeof error?.code === "string" ? error.code : `http_${status}`;
   const message = typeof error?.message === "string" ? error.message : `the server answered HTTP ${status}`;
   const id = typeof error?.request_id === "string" ? error.request_id : requestId;
@@ -284,7 +289,13 @@ function apiError(status: number, json: unknown, requestId: string | undefined, 
     const seconds = retryAfter !== null && /^\d+$/.test(retryAfter) ? Number(retryAfter) : undefined;
     return new RavelUnavailableError(message, { code, status, requestId: id, retryAfterSeconds: seconds });
   }
-  return new RavelApiError(message, { code, status, requestId: id });
+  const details = Array.isArray(error?.details)
+    ? error.details.filter(
+        (d): d is { field: string; message: string } =>
+          typeof d?.field === "string" && typeof d?.message === "string",
+      )
+    : undefined;
+  return new RavelApiError(message, { code, status, requestId: id, details });
 }
 
 /** The answer, checked to be a verdict. Anything else is a RavelResponseError, never a verdict that lets text through. */

@@ -1,6 +1,6 @@
 // Type-level checks, compiled by `npm run typecheck` (tsc --noEmit). A line marked @ts-expect-error must not compile.
 // tsconfig.json sets exactOptionalPropertyTypes, so these also hold for an app that sets it.
-import { failClosed, RavelClient, type BatchItem, type Policy, type Verdict } from "../src/index.js";
+import { failClosed, RavelApiError, RavelClient, type BatchItem, type Policy, type Verdict } from "../src/index.js";
 
 const ravel = new RavelClient({ baseUrl: "http://127.0.0.1:8080", apiKey: "key", timeoutMs: 2000 });
 
@@ -37,4 +37,8 @@ export async function uses(): Promise<void> {
   new RavelClient({ apiKey: "key" });
   // @ts-expect-error maxBatch is a number
   await ravel.checkMany(["d"], { maxBatch: "64" });
+}
+
+export function invalidFields(error: unknown): string[] {
+  return error instanceof RavelApiError ? (error.details ?? []).map((d) => d.field) : [];
 }

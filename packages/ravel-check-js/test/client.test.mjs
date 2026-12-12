@@ -1,7 +1,7 @@
 // The client against a mock server (node:http): what it sends, what it returns, and how each failure is reported.
 import assert from "node:assert/strict";
 import http from "node:http";
-import { after, before, test } from "node:test";
+import { after, before, test as nodeTest } from "node:test";
 import { inspect } from "node:util";
 
 import {
@@ -15,6 +15,9 @@ import {
   RavelUnavailableError,
   failClosed,
 } from "../dist/esm/index.js";
+
+// Each test has a time limit of its own, so a client that never gives up fails the run instead of hanging it.
+const test = (name, fn) => nodeTest(name, { timeout: 10_000 }, fn);
 
 const KEY = "k".repeat(64);
 const VERDICT = {
@@ -129,6 +132,11 @@ test("health is ok, or starting while the classifier loads; version is read", as
   assert.deepEqual(await client().health(), { status: "ok" });
   answer(503, { status: "starting" }, { "retry-after": "1" });
   assert.deepEqual(await client().health(), { status: "starting" });
+  // any other 503 is an error: the server's connection limit (plain text), a proxy, or an error body
+  answer(503, "Service Unavailable", { "content-type": "text/plain" });
+  await assert.rejects(client().health(), (e) => e instanceof RavelUnavailableError && e.code === "http_503");
+  answer(503, { error: { code: "overloaded", message: "busy", request_id: "r" } });
+  await assert.rejects(client().health(), (e) => e instanceof RavelUnavailableError && e.code === "overloaded");
   answer(200, { version: "0.1.0", model_sha: "abc", api: "v1" });
   assert.deepEqual(await client().version(), { version: "0.1.0", model_sha: "abc", api: "v1" });
   assert.equal(seen.method, "GET");
@@ -369,4 +377,51 @@ test("any other error rejects checkMany as a whole, to be caught with failClosed
   await assert.rejects(client().checkMany(["a", "b"]), (e) => e instanceof RavelUnavailableError);
   const verdicts = await client().checkMany(["a", "b"]).catch((e) => ["a", "b"].map(() => failClosed(e)));
   assert.ok(verdicts.every((v) => v.blocked && v.reasons[0].category === "unavailable"));
+});
+
+// What a call leaves behind, and what an error carries.
+
+test("a finished call leaves no timer behind", async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
+  const fetch = async () => new Response(JSON.stringify(PASS), { status: 200, headers: { "content-type": "application/json" } });
+  const before = timers();
+  await new RavelClient({ baseUrl: url, timeoutMs: 60_000, fetch }).check("x");
+  assert.equal(timers(), before);
+});
+
+test("an error's message never holds the body of the answer", async () => {
+  answer(200, "secret-page-text", { "content-type": "text/html" });
+  const notJson = await client().check("x").catch((e) => e);
+  assert.ok(notJson instanceof RavelResponseError && !notJson.message.includes("secret"));
+  answer(502, "secret-page-text", { "content-type": "text/html" });
+  const badGateway = await client().check("x").catch((e) => e);
+  assert.ok(badGateway instanceof RavelApiError && !badGateway.message.includes("secret"));
+});
+
+test("a redirect is not followed, so the text is not sent on to another address", async () => {
+  let reached = 0;
+  const other = http.createServer((_req, res) => {
+    reached += 1;
+    res.end(JSON.stringify(PASS));
+  });
+  await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
+  handler = (_req, res) => {
+    res.writeHead(307, { location: `http://127.0.0.1:${other.address().port}/v1/check` });
+    res.end();
+  };
+  try {
+    await assert.rejects(client().check("x"), (e) => e instanceof RavelConnectionError);
+    assert.equal(reached, 0);
+  } finally {
+    other.closeAllConnections?.();
+    other.close();
+  }
+});
+
+test("a 422 carries the fields that are not valid", async () => {
+  const details = [{ field: "policy.max_words", message: "Input should be greater than or equal to 1" }];
+  answer(422, { error: { code: "invalid_request", message: "not valid", request_id: "r", details } });
+  const error = await client().check("x", { policy: { max_words: 0 } }).catch((e) => e);
+  assert.ok(error instanceof RavelApiError);
+  assert.deepEqual(error.details, details);
 });
