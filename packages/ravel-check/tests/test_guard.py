@@ -128,7 +128,7 @@ def test_bytes_that_are_not_a_model_are_an_integrity_error_even_when_their_hash_
         check("hello there")
     cause = error.value.__cause__
     assert str(error.value) == (f"guard_svm.pkl: can't be loaded by the installed libraries ({type(cause).__name__}: {cause}); "
-                                "install the scikit-learn and numpy versions ravel-check requires")
+                                "install the scikit-learn and numpy versions ravel-security requires")
 
 
 def test_a_model_written_by_another_scikit_learn_is_an_integrity_error_not_a_warning(monkeypatch, cold):

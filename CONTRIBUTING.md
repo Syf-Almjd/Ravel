@@ -35,7 +35,7 @@ All contributors and participants are expected to adhere to our [Code of Conduct
    `pip install -e ./packages/ravel-check` when you work on it. From inside `backend/` the path is
    `../packages/ravel-check`.
 
-3. **Seed Data** (the guard model ships inside `ravel-check`; there is nothing to train):
+3. **Seed Data** (the guard model ships inside `packages/ravel-check`, the `ravel-security` package; there is nothing to train):
    ```bash
    python backend/scripts/seed_chromadb.py
    python backend/scripts/generate_templates.py
