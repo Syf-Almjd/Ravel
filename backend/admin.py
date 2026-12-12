@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import desc, func
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session as DBSession
 
 import config
@@ -408,12 +409,12 @@ def update_system_settings(
             text = "true" if value else "false"
         else:
             text = ",".join(value) if isinstance(value, list) else str(value)
-        row = db.query(SystemSetting).filter_by(key=key).first()
-        if row:
-            row.value = text
-            row.updated_at = now
-        else:
-            db.add(SystemSetting(key=key, value=text, updated_at=now))
+        # One statement that adds the row or changes it, so that saves at the same moment can't both add it
+        db.execute(
+            insert(SystemSetting)
+            .values(key=key, value=text, updated_at=now)
+            .on_conflict_do_update(index_elements=[SystemSetting.key], set_={"value": text, "updated_at": now})
+        )
 
     db.commit()
     return {"message": "Settings updated"}

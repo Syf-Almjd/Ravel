@@ -36,3 +36,12 @@ def test_one_email_registered_from_several_addresses_at_once_makes_one_account(s
     ))
     assert sorted(answer.status_code for answer in answers) == [200] + [409] * (TOGETHER - 1)
 
+
+def test_the_first_save_of_a_setting_sent_together_is_answered_200_each_time(server):
+    base, (admin, _), _ = server
+    headers = {"Authorization": f"Bearer {admin}"}
+    answers = together(base, lambda client, n: client.put(
+        "/api/admin/settings", json={"max_conversations_per_user": 50 + n}, headers=headers
+    ))
+    assert [answer.status_code for answer in answers] == [200] * TOGETHER
+
