@@ -77,7 +77,7 @@ docker compose exec ollama ollama pull gemma3:1b
 #### After upgrading an existing deployment
 1. Rotate the token signing key: set a new `RAVEL_JWT_SECRET` of 32 characters or more, or delete the old key file so that a new one is written (`docker compose exec ravel rm /app/backend/data/.secret_key`, then `docker compose restart ravel`; without Docker, delete `backend/data/.secret_key` and restart the server). Everyone logs in again.
 2. Review the admin accounts on the Admin page, and set any account that should not be an admin back to a user.
-3. Install the backend's dependencies again (`pip install -r backend/requirements.txt`; the Docker image does this when it is built): the server needs FastAPI 0.164.0 or later.
+3. Install the backend's dependencies again (`pip install -r backend/requirements.txt`), or rebuild the image with `docker compose up -d --build`: the server needs FastAPI 0.164.0 or later.
 4. Open the Admin page and check each setting, then save. The server now enforces them, and a stored value it can't read shows as off or 0 until it is saved again.
 
 #### What users and operators will notice
@@ -91,16 +91,19 @@ For users:
 - When the model can't answer, the reply is a plain message with a request id to pass on to the operator.
 - New conversations and memories stop at the admin's limits, with a message saying so, and the admin can close registration.
 - A memory import whose `[importance: …]` is not a number from 0 to 1 is refused, naming the line, and nothing from the file is saved.
+- An email address longer than 254 characters is refused (422) at registration and login.
 
 For operators:
-- A request body over 1 MiB is answered 413 before it is read; `RAVEL_MAX_BODY_BYTES` can lower the limit.
+- A request body over 1 MiB is answered 413: one that declares its length is refused before any route runs, whatever the method, and a chunked one is read only up to the limit. `RAVEL_MAX_BODY_BYTES` can lower the limit.
 - `/docs`, `/redoc` and `/openapi.json` are off unless `RAVEL_API_DOCS=true`.
 - The admin settings are enforced, a request can name only an allowed model (by default only the default model), and the Admin page's guard threshold field is gone: the threshold is set in the security policy. An unknown setting or a value that is not valid is answered 400.
 - When `RAVEL_ADMIN_EMAIL` names an existing account that is not an admin, the server logs a warning, and it does not start if there is no admin account at all.
 - An error while asking the model is logged with its request id; the caller gets only the id.
 - `GET /api/health` asks Ollama at most once every 10 seconds, names no model (`GET /api/models` names the default model to a logged-in caller), and uses no database connection, so it answers while the server is busy.
 - Database work and password hashing run in worker threads, never on the server's event loop, so the server keeps answering under load and stops promptly on SIGTERM.
-- A memory's importance is a number from 0 to 1 everywhere: the API answers 422 to any other.
+- A memory's importance is a number from 0 to 1 everywhere: the API answers 422 to any other, including NaN and Infinity. A 422 response lists what was wrong but does not repeat the value sent.
+- The per-address login limits count an IPv6 client by its /64 network.
+- `POST /api/benchmark` runs on the admin's default model.
 
 ---
 
