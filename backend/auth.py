@@ -20,13 +20,13 @@ from admin import read_setting
 from database import Session as SessionModel
 from database import User, get_db
 from middleware import (
-    check_login_wait,
     check_rate_limit,
     create_jwt,
     give_device_cookie,
     known_device,
-    record_failed_login,
+    login_succeeded,
     require_auth,
+    start_login_attempt,
 )
 
 # This groups all auth routes under /api/auth/*
@@ -266,14 +266,14 @@ def login(body: LoginRequest, request: Request, response: Response, db: DBSessio
     address = client_address(request)
     check_rate_limit(address)
     user = db.query(User).filter_by(email=email).first()
-    check_login_wait(email, address, known_device=user is not None and known_device(request, user.id))
+    started = start_login_attempt(email, address, known_device=user is not None and known_device(request, user.id))
 
-    # Check the password against the stored hash.
+    # Check the password against the stored hash; the attempt counts as a failed login until it is found correct.
     # An unknown email is checked against a stand-in hash, so that both answers take the same time.
     password_ok = _verify_password(body.password, user.password_hash if user else _NO_ACCOUNT_HASH)
     if not user or not password_ok:
-        record_failed_login(email, address)
         raise HTTPException(401, "Invalid email or password")  # Vague message to avoid leaking info
+    login_succeeded(email, address, started)
 
     # Check if the account was suspended by an admin
     if not user.is_active:
@@ -344,10 +344,10 @@ def update_profile(
         # The same limits as a login: per address, and a wait on the account after failed checks
         address = client_address(request)
         check_rate_limit(address)
-        check_login_wait(user.email, address, known_device=known_device(request, user.id))
+        started = start_login_attempt(user.email, address, known_device=known_device(request, user.id))
         if not _verify_password(body.current_password, user.password_hash):
-            record_failed_login(user.email, address)
             raise HTTPException(400, "Current password is incorrect")
+        login_succeeded(user.email, address, started)
         valid, msg = _validate_password(body.new_password)
         if not valid:
             raise HTTPException(400, msg)

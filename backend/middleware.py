@@ -10,6 +10,7 @@ import math
 import os
 import re
 import secrets  # For generating cryptographically secure random values
+import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -98,7 +99,9 @@ def decode_jwt(token: str) -> dict:
 # ─── Rate Limiter ────────────────────────────────────────────
 # Limits how many login attempts are made per client address, and how many prompts each account sends to the model.
 # The counts live in this process: run one server process, or put a shared limiter in front of several.
+# Route handlers run in worker threads, so every read and write of the two stores below holds this lock.
 
+_limits_lock = threading.RLock()
 _rate_limit_store: dict[str, list[float]] = {}  # key (an address or an account) → times of its attempts
 RATE_LIMIT_MAX = 5       # Max 5 login attempts per window
 RATE_LIMIT_WINDOW = 60   # Within 60 seconds
@@ -108,19 +111,25 @@ LOGIN_LIMITED = "Too many authentication attempts. Try again in 60 seconds."
 
 def check_rate_limit(key: str, limit: int = RATE_LIMIT_MAX, detail: str = LOGIN_LIMITED):
     """Count an attempt for this key. Raises 429 once the key has made `limit` attempts in the window."""
-    now = time.time()
-    if len(_rate_limit_store) >= RATE_LIMIT_KEYS:
-        for old in [k for k, times in _rate_limit_store.items() if now - times[-1] >= RATE_LIMIT_WINDOW]:
-            del _rate_limit_store[old]
+    with _limits_lock:
+        now = time.time()
+        _drop_old_keys(_rate_limit_store, RATE_LIMIT_WINDOW, now)
 
-    # Keep only the attempts inside the window
-    recent = [t for t in _rate_limit_store.get(key, ()) if now - t < RATE_LIMIT_WINDOW]
-    if len(recent) >= limit:
-        raise HTTPException(status_code=429, detail=detail)
+        # Keep only the attempts inside the window
+        recent = [t for t in _rate_limit_store.get(key, ()) if now - t < RATE_LIMIT_WINDOW]
+        if len(recent) >= limit:
+            raise HTTPException(status_code=429, detail=detail)
 
-    # Record this attempt
-    recent.append(now)
-    _rate_limit_store[key] = recent
+        # Record this attempt
+        recent.append(now)
+        _rate_limit_store[key] = recent
+
+
+def _drop_old_keys(store: dict[str, list[float]], window: float, now: float):
+    """Above RATE_LIMIT_KEYS keys, drop the keys whose last time is older than the window. Called holding the lock."""
+    if len(store) >= RATE_LIMIT_KEYS:
+        for old in [k for k, times in store.items() if now - times[-1] >= window]:
+            del store[old]
 
 
 # ─── Failed logins on an account ─────────────────────────────
@@ -130,6 +139,8 @@ def check_rate_limit(key: str, limit: int = RATE_LIMIT_MAX, detail: str = LOGIN_
 # 15 minutes does not wait, so failures from elsewhere don't keep the owner out, unless the account has had
 # 20 or more failed logins in that time; even then a browser that has logged in to the account before
 # (it has the account's device cookie) does not wait, unless its own address has failed on the account.
+# An attempt counts as a failed login from the moment it starts until its password is found correct, so attempts
+# made at the same time each see the others.
 
 LOGIN_FAILURE_WINDOW = 900   # Seconds a failed login is remembered
 LOGIN_FREE_FAILURES = 5      # Failed logins on an account before an attempt has to wait
@@ -151,16 +162,17 @@ def _recent_failures(key: str, now: float) -> list[float]:
 def check_login_wait(account: str, address: str, known_device: bool = False):
     """Raises 429, with Retry-After, when an attempt on this account from this address comes before its wait is over.
     known_device: the attempt comes from a browser that has logged in to this account before."""
-    now = time.time()
-    key = _account_key(account)
-    failures = _recent_failures(key, now)
-    if len(failures) < LOGIN_FREE_FAILURES:
-        return
-    under_attack = len(failures) >= LOGIN_ATTACK_FAILURES and not known_device
-    if not under_attack and not _recent_failures(f"{key}|{address}", now):
-        return
-    wait = min(2 ** (len(failures) - LOGIN_FREE_FAILURES), LOGIN_MAX_WAIT)
-    remaining = failures[-1] + wait - now
+    with _limits_lock:
+        now = time.time()
+        key = _account_key(account)
+        failures = _recent_failures(key, now)
+        if len(failures) < LOGIN_FREE_FAILURES:
+            return
+        under_attack = len(failures) >= LOGIN_ATTACK_FAILURES and not known_device
+        if not under_attack and not _recent_failures(f"{key}|{address}", now):
+            return
+        wait = min(2 ** (len(failures) - LOGIN_FREE_FAILURES), LOGIN_MAX_WAIT)
+        remaining = failures[-1] + wait - now
     if remaining > 0:
         seconds = math.ceil(remaining)
         raise HTTPException(
@@ -170,15 +182,35 @@ def check_login_wait(account: str, address: str, known_device: bool = False):
         )
 
 
-def record_failed_login(account: str, address: str):
-    """Remember a failed login on this account from this address."""
-    now = time.time()
-    if len(_failed_logins) >= RATE_LIMIT_KEYS:
-        for old in [k for k, times in _failed_logins.items() if now - times[-1] >= LOGIN_FAILURE_WINDOW]:
-            del _failed_logins[old]
+def record_failed_login(account: str, address: str) -> float:
+    """Remember a failed login on this account from this address. Returns the time it was recorded at."""
+    with _limits_lock:
+        now = time.time()
+        _drop_old_keys(_failed_logins, LOGIN_FAILURE_WINDOW, now)
+        account_key = _account_key(account)
+        for key in (account_key, f"{account_key}|{address}"):
+            _failed_logins[key] = [*_recent_failures(key, now), now]
+        return now
+
+
+def start_login_attempt(account: str, address: str, known_device: bool = False) -> float:
+    """check_login_wait, then count the attempt as a failed login, in one step. Returns the time it was counted at,
+    which login_succeeded takes once the password is found correct."""
+    with _limits_lock:
+        check_login_wait(account, address, known_device)
+        return record_failed_login(account, address)
+
+
+def login_succeeded(account: str, address: str, started: float):
+    """Take back the failed login that start_login_attempt counted at `started`."""
     account_key = _account_key(account)
-    for key in (account_key, f"{account_key}|{address}"):
-        _failed_logins[key] = [*_recent_failures(key, now), now]
+    with _limits_lock:
+        for key in (account_key, f"{account_key}|{address}"):
+            times = _failed_logins.get(key, [])
+            if started in times:
+                times.remove(started)
+            if not times:
+                _failed_logins.pop(key, None)
 
 
 # ─── Device cookie ───────────────────────────────────────────
