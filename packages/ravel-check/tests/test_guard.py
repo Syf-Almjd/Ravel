@@ -163,7 +163,7 @@ def test_the_installed_scikit_learn_is_the_one_the_package_pins():
 
     import sklearn
 
-    assert f"scikit-learn=={sklearn.__version__}" in requires("ravel-check")
+    assert f"scikit-learn=={sklearn.__version__}" in requires("ravel-security")
 
 
 def test_both_files_are_verified_before_either_is_loaded(monkeypatch, cold):

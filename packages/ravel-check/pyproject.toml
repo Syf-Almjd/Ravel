@@ -1,7 +1,7 @@
 [project]
-name = "ravel-check"
+name = "ravel-security"  # installed as ravel-security, imported as ravel
 dynamic = ["version"]  # written once, in src/ravel/__init__.py
-description = "Ravel's input and output checks (sanitizer + guard) as a library: one call, no server, no model call."
+description = "Ravel's input and output checks for LLM apps (sanitizer + guard) as a library: one call, no server, no model call."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -17,6 +17,7 @@ classifiers = [
     "Topic :: Security",
     "Typing :: Typed",
 ]
+keywords = ["llm", "prompt-injection", "guardrails", "security", "rag"]
 dependencies = [
     # The model files are pickles written by this scikit-learn release. Another release only warns when it loads
     # them and may score differently, so the package refuses to load them under any other (README, "The model files").
@@ -26,6 +27,12 @@ dependencies = [
     "numpy>=1.26.1; python_version < '3.13'",
     "numpy>=2.1.0; python_version >= '3.13'",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Syf-Almjd/ravel"
+Documentation = "https://github.com/Syf-Almjd/ravel/blob/main/docs/engine.md"
+Source = "https://github.com/Syf-Almjd/ravel/tree/main/packages/ravel-check"
+Issues = "https://github.com/Syf-Almjd/ravel/issues"
 
 [build-system]
 requires = ["hatchling>=1.27"]
