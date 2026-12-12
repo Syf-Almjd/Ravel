@@ -61,3 +61,8 @@ def test_the_key_is_compared_in_constant_time(monkeypatch):
     assert g.authorized(scope)
     assert not g.authorized({**scope, "headers": [(b"authorization", b"Bearer nope")]})
     assert compared == [(KEY.encode(), KEY.encode()), (b"nope", KEY.encode())]
+
+
+@pytest.mark.parametrize("path", ["/v1/healthz", "/v1/health/", "/openapi.json.bak", "/openapi.jsonx"])
+def test_only_the_open_paths_themselves_need_no_key(server, path):
+    assert server.request("GET", path, key=None).status == 401

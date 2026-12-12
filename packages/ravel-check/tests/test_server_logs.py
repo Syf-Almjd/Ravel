@@ -1,13 +1,16 @@
 """The server's log is JSON lines and never holds a text it was sent, nor any part of one: only keyed hashes."""
 
+import asyncio
 import json
 import logging
+import sys
 
 from conftest import HASH_KEY
 from live_server import KEY, InProcess
 
 from ravel.server import logs
 from ravel.server.app import create_app
+from ravel.server.gate import Gate
 from ravel.server.settings import Settings
 
 SECRET = "zqxj-4711"
@@ -59,7 +62,7 @@ def test_an_error_in_a_check_is_logged_by_type_and_place_not_by_message(caplog):
         r = server.request("POST", "/v1/check", {"text": TEXTS[0]})
     finally:
         server.stop()
-    assert r.status == 500 and r.json["error"]["code"] == "internal"
+    assert r.status == 500 and r.json["error"]["code"] == "internal" and SECRET not in r.body.decode()
     errors = [rec for rec in caplog.records if rec.getMessage() == "unhandled_error"]
     assert errors and errors[0].fields["error_type"] == "RuntimeError" and "in fail" in errors[0].fields["error_where"]
     formatter = logs.JsonFormatter()
@@ -68,3 +71,61 @@ def test_an_error_in_a_check_is_logged_by_type_and_place_not_by_message(caplog):
         json.loads(out)
         assert SECRET not in out and SECRET not in rec.getMessage()
         assert rec.exc_info is None or SECRET not in str(rec.exc_info[1])
+
+
+def test_a_path_the_server_does_not_have_is_logged_as_other(server):
+    server.request("GET", f"/v1/{SECRET}", headers={"X-Request-ID": "log-unknown-path"})
+    line = next(x for x in server.log_lines() if x.get("request_id") == "log-unknown-path")
+    assert line["path"] == "other" and line["status"] == 404 and SECRET not in server.log()
+
+
+def test_the_formatter_writes_an_exceptions_type_and_place_never_its_message():
+    try:
+        raise RuntimeError(f"could not read {SECRET}")
+    except RuntimeError:
+        record = logging.getLogger("t").makeRecord("t", logging.ERROR, __file__, 1, "failed", (), sys.exc_info())
+    out = json.loads(logs.JsonFormatter().format(record))
+    assert out["error_type"] == "RuntimeError" and "test_server_logs.py" in out["error_where"]
+    assert SECRET not in json.dumps(out)
+
+
+def test_an_error_answer_never_quotes_a_value_from_the_request(server):  # it names fields, never their values
+    for body in ({"text": "x", "policy": {"classifier": SECRET}}, {"text": "x", "direction": SECRET},
+                 {"text": 5, "policy": SECRET}, {"items": [{"text": "x", "policy": SECRET}]}):
+        path = "/v1/check/batch" if "items" in body else "/v1/check"
+        r = server.request("POST", path, body)
+        assert r.status == 422 and SECRET not in r.body.decode(), r.body
+
+
+def call(app, scope: dict, body: bytes = b"{}") -> list[dict]:
+    """The messages an ASGI app sends for one request, called directly."""
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(app(scope, receive, send))
+    return sent
+
+
+def test_the_gates_last_resort_answer_never_quotes_the_error(caplog):
+    async def failing(scope, receive, send):
+        raise RuntimeError(f"failed on {SECRET}")
+
+    scope = {"type": "http", "method": "POST", "path": "/v1/check", "headers": [(b"content-type", b"application/json")]}
+    sent = call(Gate(failing, Settings()), scope)
+    assert sent[0]["status"] == 500 and json.loads(sent[1]["body"])["error"]["code"] == "internal"
+    assert SECRET not in sent[1]["body"].decode() and SECRET not in caplog.text
+
+
+def test_a_websocket_is_closed_without_reaching_the_app():
+    reached = []
+
+    async def app(scope, receive, send):
+        reached.append(scope)
+
+    sent = call(Gate(app, Settings()), {"type": "websocket", "path": "/v1/check", "headers": []})
+    assert sent == [{"type": "websocket.close", "code": 1008}] and not reached

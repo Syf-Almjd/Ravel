@@ -95,3 +95,10 @@ def test_a_text_over_the_limit_in_a_batch_is_named(server, at):
     r = server.request("POST", "/v1/check/batch", {"items": items})
     assert r.status == 413 and r.json["error"]["code"] == "text_too_large"
     assert r.json["error"]["message"].startswith(f"items[{at}]: ")
+
+
+def test_a_chunked_body_one_byte_over_the_limit_is_refused(server):
+    body = b"x" * (BODY + 1)
+    data = HEAD + b"Transfer-Encoding: chunked\r\n\r\n" + hex(len(body))[2:].encode() + b"\r\n" + body + b"\r\n0\r\n\r\n"
+    status, answer = status_and_body(exchange(server.port, data))
+    assert status == 413 and answer["error"]["code"] == "body_too_large"
