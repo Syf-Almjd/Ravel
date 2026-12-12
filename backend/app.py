@@ -44,7 +44,6 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-import anyio
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
@@ -105,10 +104,6 @@ async def lifespan(app: FastAPI):
     print("╔══════════════════════════════════════════╗")
     print("║            Ravel v2.0 Starting           ║")
     print("╚══════════════════════════════════════════╝")
-
-    # Route handlers that use the database or bcrypt are plain functions, which FastAPI runs in these worker threads,
-    # so the event loop stays free; the database pool keeps a connection for each of them (see database.py)
-    anyio.to_thread.current_default_thread_limiter().total_tokens = database.WORKER_THREADS
 
     # 1. Initialize Database
     database.init_db()
@@ -422,22 +417,31 @@ async def run_memory_extraction_task(
     user_prompt: str,
     assistant_response: str,
 ):
-    """Run memory extraction in the background using a clean database session, its database work in a worker thread."""
-    db = database.SessionLocal()
+    """Run memory extraction in the background. Its database work is done in worker threads, each step with a session
+    of its own, so that no connection is held while the model answers."""
     try:
         extracted = await memory_sys.extract_memories(
             user_msg=user_prompt,
             assistant_msg=assistant_response,
             ollama_endpoint=config.OLLAMA_BASE_URL,
-            model=await run_in_threadpool(read_setting, db, "default_model"),
+            model=await run_in_threadpool(with_session, read_setting, "default_model"),
         )
         if extracted:
-            await run_in_threadpool(save_memories_from_chat, db, user_id, extracted, template_id, conversation_id)
+            await run_in_threadpool(
+                with_session, save_memories_from_chat, user_id, extracted, template_id, conversation_id
+            )
             print(f"  [Memory] Extracted and saved {len(extracted)} memories for user {user_id}")
     except Exception as e:
         print(f"  [Memory] Background extraction failed: {e}")
+
+
+def with_session(work, *args):
+    """work(db, *args), with a database session of its own that is closed when it returns: for work outside a request."""
+    db = database.SessionLocal()
+    try:
+        return work(db, *args)
     finally:
-        await run_in_threadpool(db.close)
+        db.close()
 
 
 def save_memories_from_chat(db, user_id: str, extracted: list, template_id: str, conversation_id: str):
