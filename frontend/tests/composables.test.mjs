@@ -99,3 +99,16 @@ test('a conversation the server makes is added and returned', async () => {
   assert.deepEqual(await store.createConversation(), { id: 'conv_1', title: 'New Security Session' })
   assert.deepEqual(store.conversations.value.map((c) => c.id), ['conv_1'])
 })
+
+test('the model server check asks /api/health without the login, and names the default model from /api/models', async () => {
+  await loggedIn()
+  const store = useStore()
+  answer = (url) => url === '/api/health'
+    ? { status: 'healthy', ollama_connected: true, model: 'what-an-older-server-named' }
+    : { default: 'llama3.2:1b', allowed: ['llama3.2:1b'] }
+  assert.deepEqual(await store.checkModelServer(), { connected: true, defaultModel: 'llama3.2:1b' })
+  assert.deepEqual(requests.map(({ url, headers }) => [url, headers]),
+    [['/api/health', undefined], ['/api/models', { Authorization: 'Bearer the-token' }]])
+  answer = (url) => { if (url === '/api/health') return { status: 'healthy', ollama_connected: false }; throw refused(500) }
+  assert.deepEqual(await store.checkModelServer(), { connected: false, defaultModel: 'llama3.2:1b' })
+})
