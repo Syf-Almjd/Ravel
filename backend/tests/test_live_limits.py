@@ -8,10 +8,14 @@ import asyncio
 import pytest
 from live import client_for, live_server, login
 
+ROOM = 5  # The account limits the server is given, for conversations and for memories
+SENT = 60
+
 
 @pytest.fixture
 def server(tmp_path):
-    with live_server(tmp_path, accounts=1) as served:
+    settings = {"max_conversations_per_user": str(ROOM), "max_memories_per_user": str(ROOM)}
+    with live_server(tmp_path, accounts=1, settings=settings) as served:
         yield served
 
 
@@ -29,3 +33,20 @@ def test_wrong_passwords_sent_together_are_counted_as_if_sent_one_after_another(
 
     assert asyncio.run(burst()) == [401] * 20 + [429] * 20
 
+
+def test_the_account_limits_hold_for_requests_sent_together(server):
+    base, (token,), _ = server
+    headers = {"Authorization": f"Bearer {token}"}
+    memory = {"memory_type": "fact", "content": "The user's favourite colour is green."}
+
+    async def burst():
+        async with client_for(base) as client:
+            conversations = statuses(client.post("/api/conversations", json={}, headers=headers) for _ in range(SENT))
+            memories = statuses(client.post("/api/memories", json=memory, headers=headers) for _ in range(SENT))
+            answers = await asyncio.gather(conversations, memories)
+            kept = [len((await client.get(path, headers=headers)).json()) for path in ("/api/conversations", "/api/memories")]
+            return answers, kept
+
+    answers, kept = asyncio.run(burst())
+    assert answers == [[200] * ROOM + [403] * (SENT - ROOM)] * 2
+    assert kept == [ROOM, ROOM]
