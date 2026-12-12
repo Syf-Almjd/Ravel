@@ -27,7 +27,8 @@ if (verdict.blocked) throw new Error(`refused: ${verdict.reasons.map((r) => r.ca
 const answer = await callModel(verdict.sanitized_text);          // forward the cleaned text, not the original
 
 // Retrieved documents: the documents policy blocks only injection markers and flags the rest.
-const verdicts = await ravel.checkBatch(passages, { policy: "documents" });
+// checkMany sends any number of passages in batches the server accepts.
+const verdicts = await ravel.checkMany(passages, { policy: "documents" });
 
 // The model's reply.
 const reply = await ravel.check(answer, { direction: "output" }).catch(failClosed);
@@ -35,13 +36,14 @@ const reply = await ravel.check(answer, { direction: "output" }).catch(failClose
 
 ## API
 
-`new RavelClient({ baseUrl, apiKey?, timeoutMs? = 5000, fetch? })`
+`new RavelClient({ baseUrl, apiKey?, timeoutMs? = 5000, fetch? })`. Every optional field also takes `undefined`, so `apiKey: process.env.RAVEL_API_KEY` compiles with `exactOptionalPropertyTypes` on.
 
 | Method | Answers |
 |---|---|
 | `check(text, { direction?, policy?, signal?, requestId? })` | `Verdict` |
-| `checkBatch(items, { direction?, policy?, signal?, requestId? })` | `Verdict[]` in order. An item is a string or `{ text, direction?, policy? }`. At most 64 items, the server's default limit |
-| `health()` | `{ status: "ok" }`, or `{ status: "starting" }` while the server loads its classifier |
+| `checkBatch(items, { direction?, policy?, signal?, requestId? })` | `Verdict[]` in order, from one request. An item is a string or `{ text, direction?, policy? }`. At most 64 items and 1 MiB of JSON, the server's default limits |
+| `checkMany(items, { direction?, policy?, maxBatch? = 64, maxBodyBytes? = 786432, signal?, requestId? })` | `Verdict[]` in order, for any number of items. See below |
+| `health()` | `{ status: "ok" }`, or `{ status: "starting" }` while the server loads its classifier. Any other answer, such as a 503 from a proxy, rejects |
 | `version()` | `{ version, model_sha, api: "v1" }` |
 
 `direction` is `"input"` (the default) or `"output"`. `policy` takes one of two forms:
@@ -54,12 +56,23 @@ A misspelt field is a compile error, and the server refuses it as well.
 `Verdict` has the same fields as the Python one:
 
 - `blocked`, `flagged`;
-- `reasons: Finding[]`, each with `stage`, `code`, `category`, `detail`, `span` and `blocks`;
+- `reasons: Finding[]`, each with `stage`, `code`, `category`, `detail`, `span`, `spanUtf16` and `blocks`;
 - `sanitized_text`;
 - `scores.classifier_safe`;
 - `version`, `model_sha`, `ms`.
 
 A finding's `detail` can quote the text, so don't log it.
+
+**Spans.** `span` is `[start, end)` in `sanitized_text`, counted in Unicode code points, as the server and Python count. A JavaScript string counts UTF-16 units, and the two differ once an emoji or another character outside the Basic Multilingual Plane comes first. The client adds `spanUtf16`, the same place in UTF-16 units, so `verdict.sanitized_text.slice(...finding.spanUtf16)` is the text the finding is about. Both are `null` for a finding with no place.
+
+### checkMany
+
+`checkMany` checks any number of texts, in as many requests as it takes, one after the other:
+
+- A request holds at most `maxBatch` texts and `maxBodyBytes` of JSON, counted in UTF-8 bytes. The defaults fit a server with the default `RAVEL_MAX_BATCH` and `RAVEL_MAX_BODY_BYTES`.
+- A request the server still refuses as too large (413) is split in two and sent again.
+- A text the server refuses as too large on its own (over `RAVEL_MAX_TEXT_BYTES`, 64 KiB by default) gets a verdict that blocks, with one finding of stage `"client"`, code `"too_large"` and category `"size"`, and an empty `sanitized_text`. It is never forwarded unchecked, and it is not mistaken for an outage.
+- Any other error rejects the whole call. Catch it with `failClosed`.
 
 ## Errors
 
@@ -69,12 +82,12 @@ Every failure is a `RavelError` with a `code`. It also has a `status` and a `req
 |---|---|
 | `RavelAuthError` | 401: no API key, or the wrong one |
 | `RavelUnavailableError` | 503 (`starting`, `overloaded`) or 504 (`timeout`). Has `retryAfterSeconds` |
-| `RavelApiError` | Any other error answer: 422 `invalid_request`, 413 `text_too_large`, `batch_too_large`, ... |
+| `RavelApiError` | Any other error answer: 422 `invalid_request`, 413 `text_too_large`, `batch_too_large`, ... For a 422, `details` lists each field that is not valid, as `{ field, message }` |
 | `RavelTimeoutError` | No answer within `timeoutMs` |
 | `RavelConnectionError` | The server can't be reached. The cause is in `cause` |
 | `RavelResponseError` | A 2xx answer that is not a verdict, such as a proxy's page. The client never turns it into a verdict |
 
-A wrong argument is a `TypeError`. A call cancelled through `signal` rejects with the signal's reason.
+A wrong argument is a `TypeError`. A call cancelled through `signal` rejects with the signal's reason. The client does not follow redirects: a redirect is a `RavelConnectionError`, so a text is never sent on to another address.
 
 ## Fail closed
 
