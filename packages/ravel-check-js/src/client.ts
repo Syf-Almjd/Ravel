@@ -126,12 +126,13 @@ export class RavelClient {
     if (options.requestId) headers["x-request-id"] = options.requestId;
 
     try {
-      const response = await this.#fetch(this.baseUrl + path, {
+      const init: RequestInit = {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,
-      });
+      };
+      if (body !== undefined) init.body = JSON.stringify(body);
+      const response = await this.#fetch(this.baseUrl + path, init);
       const raw = await response.text(); // inside the time limit too
       const requestId = response.headers.get("x-request-id") ?? undefined;
       let json: unknown;

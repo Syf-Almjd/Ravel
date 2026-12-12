@@ -11,7 +11,10 @@ export class RavelError extends Error {
   /** The server's request id, when there is one: its log line for this call has the same id. */
   readonly requestId: string | undefined;
 
-  constructor(message: string, options: { code: string; status?: number; requestId?: string; cause?: unknown }) {
+  constructor(
+    message: string,
+    options: { code: string; status?: number | undefined; requestId?: string | undefined; cause?: unknown },
+  ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = new.target.name;
     this.code = options.code;
@@ -31,7 +34,10 @@ export class RavelUnavailableError extends RavelApiError {
   /** From the Retry-After header, when the server sent one. */
   readonly retryAfterSeconds: number | undefined;
 
-  constructor(message: string, options: { code: string; status: number; requestId?: string; retryAfterSeconds?: number }) {
+  constructor(
+    message: string,
+    options: { code: string; status: number; requestId?: string | undefined; retryAfterSeconds?: number | undefined },
+  ) {
     super(message, options);
     this.retryAfterSeconds = options.retryAfterSeconds;
   }

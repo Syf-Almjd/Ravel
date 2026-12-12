@@ -46,42 +46,45 @@ export type PolicyPreset = "default" | "documents";
 
 /** The fields of `ravel.Policy`. A field left out keeps the base policy's value. */
 export interface PolicyFields {
-  sanitizer?: boolean;
-  blocklist?: boolean;
-  classifier?: boolean;
+  sanitizer?: boolean | undefined;
+  blocklist?: boolean | undefined;
+  classifier?: boolean | undefined;
   /** The classifier objects when P(safe) is below this; 0 to 1. */
-  classifier_threshold?: number;
+  classifier_threshold?: number | undefined;
   /** Input size limits, measured on the cleaned text; integers of at least 1. */
-  max_bytes?: number;
-  max_words?: number;
-  block_on_size?: boolean;
-  classifier_blocks_input?: boolean;
-  blocklist_blocks_input?: boolean;
-  blocklist_blocks_output?: boolean;
+  max_bytes?: number | undefined;
+  max_words?: number | undefined;
+  block_on_size?: boolean | undefined;
+  classifier_blocks_input?: boolean | undefined;
+  blocklist_blocks_input?: boolean | undefined;
+  blocklist_blocks_output?: boolean | undefined;
 }
 
 /** A policy: a preset's name, or a base preset with the fields that differ from it. */
-export type Policy = PolicyPreset | (PolicyFields & { base?: PolicyPreset });
+export type Policy = PolicyPreset | (PolicyFields & { base?: PolicyPreset | undefined });
+
+// Every optional property also takes `undefined`, so an app compiled with exactOptionalPropertyTypes can pass
+// a value that may be missing, such as `apiKey: process.env.RAVEL_API_KEY`.
 
 export interface RequestOptions {
   /** Cancels the request. The promise then rejects with the signal's reason. */
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
   /** Sent as X-Request-ID, so a log line on the server can be matched to this call. 1 to 64 of A-Z a-z 0-9 . _ - */
-  requestId?: string;
+  requestId?: string | undefined;
 }
 
 export interface CheckOptions extends RequestOptions {
   /** Default "input". */
-  direction?: Direction;
+  direction?: Direction | undefined;
   /** Default: the server's "default" policy. */
-  policy?: Policy;
+  policy?: Policy | undefined;
 }
 
 /** One text of a batch. Its direction and policy, when left out, are the ones given to `checkBatch()`. */
 export interface BatchItem {
   text: string;
-  direction?: Direction;
-  policy?: Policy;
+  direction?: Direction | undefined;
+  policy?: Policy | undefined;
 }
 
 export interface Health {
@@ -99,9 +102,9 @@ export interface RavelClientOptions {
   /** Where the server is, e.g. "http://127.0.0.1:8080" or "http://ravel:8080". A path prefix is kept. */
   baseUrl: string;
   /** The server's RAVEL_API_KEY, sent as `Authorization: Bearer <apiKey>`. */
-  apiKey?: string;
+  apiKey?: string | undefined;
   /** How long one call may take, in milliseconds, before it fails with RavelTimeoutError. Default 5000. */
-  timeoutMs?: number;
+  timeoutMs?: number | undefined;
   /** A fetch to use instead of the global one. */
-  fetch?: typeof fetch;
+  fetch?: typeof fetch | undefined;
 }

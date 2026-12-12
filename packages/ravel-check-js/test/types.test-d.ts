@@ -1,7 +1,15 @@
 // Type-level checks, compiled by `npm run typecheck` (tsc --noEmit). A line marked @ts-expect-error must not compile.
+// tsconfig.json sets exactOptionalPropertyTypes, so these also hold for an app that sets it.
 import { failClosed, RavelClient, type BatchItem, type Policy, type Verdict } from "../src/index.js";
 
 const ravel = new RavelClient({ baseUrl: "http://127.0.0.1:8080", apiKey: "key", timeoutMs: 2000 });
+
+// An option may be given a value that can be undefined, such as an environment variable.
+export const fromEnv = new RavelClient({
+  baseUrl: process.env.RAVEL_URL ?? "http://127.0.0.1:8080",
+  apiKey: process.env.RAVEL_API_KEY,
+  timeoutMs: undefined,
+});
 
 export async function uses(): Promise<void> {
   const verdict: Verdict = await ravel.check("text", { direction: "output", policy: "documents" }).catch(failClosed);
@@ -11,7 +19,8 @@ export async function uses(): Promise<void> {
   const span: [number, number] | null = verdict.reasons[0]?.span ?? null;
   const items: BatchItem[] = [{ text: "a", policy: { base: "documents", classifier_threshold: 0.3 } }];
   const verdicts: Verdict[] = await ravel.checkBatch(["b", ...items], { direction: "input" });
-  const policy: Policy = { classifier: false };
+  const policy: Policy = { classifier: false, base: undefined };
+  await ravel.check("text", { requestId: undefined, signal: undefined, policy: undefined });
   void [blocked, forwarded, safe, span, verdicts, policy];
 
   // @ts-expect-error a direction is "input" or "output"
