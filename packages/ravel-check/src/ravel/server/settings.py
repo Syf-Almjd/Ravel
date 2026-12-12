@@ -28,6 +28,10 @@ class Settings:
     max_body_bytes: int = 1_048_576
     max_text_bytes: int = 65_536    # one text, as UTF-8 bytes; 4 times the library's input limit
     max_batch: int = 64
+    body_timeout: float = 10.0      # seconds a request has to send its whole body; then 408
+    header_timeout: float = 10.0    # seconds a connection has to send a request's headers; then it is closed
+    max_connections: int = 256      # open connections one process serves; past it, 503
+    shutdown_timeout: float = 5.0   # seconds a stopping server waits for requests still open, then ends them
     api_key: str = ""
     allow_no_key: bool = False      # serve on an address other than loopback without an API key
     log_level: str = "info"
@@ -36,13 +40,17 @@ class Settings:
 ENV = {
     "host": "RAVEL_HOST", "port": "RAVEL_PORT", "workers": "RAVEL_WORKERS", "threads": "RAVEL_THREADS",
     "max_queue": "RAVEL_MAX_QUEUE", "timeout": "RAVEL_CHECK_TIMEOUT", "max_body_bytes": "RAVEL_MAX_BODY_BYTES",
-    "max_text_bytes": "RAVEL_MAX_TEXT_BYTES", "max_batch": "RAVEL_MAX_BATCH", "api_key": "RAVEL_API_KEY",
-    "allow_no_key": "RAVEL_ALLOW_NO_KEY", "log_level": "RAVEL_LOG_LEVEL", "log_hash_key": "RAVEL_LOG_HASH_KEY",
+    "max_text_bytes": "RAVEL_MAX_TEXT_BYTES", "max_batch": "RAVEL_MAX_BATCH", "body_timeout": "RAVEL_BODY_TIMEOUT",
+    "header_timeout": "RAVEL_HEADER_TIMEOUT", "max_connections": "RAVEL_MAX_CONNECTIONS",
+    "shutdown_timeout": "RAVEL_SHUTDOWN_TIMEOUT", "api_key": "RAVEL_API_KEY", "allow_no_key": "RAVEL_ALLOW_NO_KEY",
+    "log_level": "RAVEL_LOG_LEVEL", "log_hash_key": "RAVEL_LOG_HASH_KEY",
 }
 # (lowest, highest) for each number
 RANGES = {
     "port": (1, 65_535), "workers": (1, 64), "threads": (1, 64), "max_queue": (0, 100_000), "timeout": (0.001, 3_600),
     "max_body_bytes": (1_024, 64 * 1_048_576), "max_text_bytes": (1, 64 * 1_048_576), "max_batch": (1, 10_000),
+    "body_timeout": (0.05, 3_600), "header_timeout": (0.05, 3_600), "max_connections": (1, 100_000),
+    "shutdown_timeout": (0, 3_600),
 }
 LOG_LEVELS = ("debug", "info", "warning", "error")
 

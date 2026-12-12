@@ -35,6 +35,12 @@ def main(argv: list[str] | None = None) -> int:
         ("--max-body-bytes", int, "largest request body (RAVEL_MAX_BODY_BYTES; default 1048576)"),
         ("--max-text-bytes", int, "largest text, UTF-8 bytes (RAVEL_MAX_TEXT_BYTES; default 65536)"),
         ("--max-batch", int, "most texts in one batch (RAVEL_MAX_BATCH; default 64)"),
+        ("--body-timeout", float, "seconds to send a request's body, then 408 (RAVEL_BODY_TIMEOUT; default 10)"),
+        ("--header-timeout", float, "seconds to send a request's headers, then the connection is closed "
+                                    "(RAVEL_HEADER_TIMEOUT; default 10)"),
+        ("--max-connections", int, "open connections one process serves (RAVEL_MAX_CONNECTIONS; default 256)"),
+        ("--shutdown-timeout", float, "seconds a stopping server waits for open requests (RAVEL_SHUTDOWN_TIMEOUT; "
+                                      "default 5)"),
         ("--log-level", str, "debug, info, warning or error (RAVEL_LOG_LEVEL; default info)"),
     ):
         serve.add_argument(flag, type=kind, help=what)
@@ -68,7 +74,7 @@ def _serve(args: argparse.Namespace) -> int:
         return 2
     import logging.config
 
-    from .server import logs
+    from .server import logs, serving
 
     log_config = logs.uvicorn_config(settings.log_level)
     logging.config.dictConfig(log_config)
@@ -86,7 +92,7 @@ def _serve(args: argparse.Namespace) -> int:
         logs.event("no_api_key", logging.WARNING, host=host, note=note)
     os.environ.update(settings_module.to_env(settings))  # the worker processes read their settings from here
     uvicorn.run("ravel.server.app:create_app_from_env", factory=True, host=host, port=settings.port,
-                workers=settings.workers, log_config=log_config, access_log=False, server_header=False)
+                workers=settings.workers, log_config=log_config, **serving.uvicorn_options(settings))
     return 0
 
 

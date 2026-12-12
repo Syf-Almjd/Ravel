@@ -46,6 +46,50 @@ def request(port: int, method: str, path: str, body=None, *, key: str | None = K
         conn.close()
 
 
+def open_request(port: int, path: str = "/v1/check", *, length: int, sent: bytes = b"", key: str | None = KEY,
+                 headers: dict[str, str] | None = None) -> socket.socket:
+    """A socket that has sent a POST's head, saying the body is `length` bytes, and `sent` of the body: the rest is up
+    to the test, or never comes."""
+    sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+    head = {"Host": "127.0.0.1", "Content-Type": "application/json", "Content-Length": str(length), **(headers or {})}
+    if key is not None:
+        head["Authorization"] = f"Bearer {key}"
+    lines = "".join(f"{name}: {value}\r\n" for name, value in head.items())
+    sock.sendall(f"POST {path} HTTP/1.1\r\n{lines}\r\n".encode() + sent)
+    return sock
+
+
+def read_reply(sock: socket.socket, timeout: float = 10) -> Response:
+    """The one answer on the socket, read up to its Content-Length."""
+    sock.settimeout(timeout)
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = sock.recv(65536)
+        if not chunk:
+            raise ConnectionError(f"closed with no answer, after {data!r}")
+        data += chunk
+    head, _, body = data.partition(b"\r\n\r\n")
+    status_line, *header_lines = head.decode("latin-1").split("\r\n")
+    headers = {k.strip().lower(): v.strip() for k, _, v in (line.partition(":") for line in header_lines)}
+    while len(body) < int(headers.get("content-length", "0")):
+        chunk = sock.recv(65536)
+        if not chunk:
+            break
+        body += chunk
+    return Response(int(status_line.split()[1]), headers, body)
+
+
+def closed_within(sock: socket.socket, seconds: float) -> bool:
+    """Whether the server closes the connection within `seconds`, without sending anything more."""
+    sock.settimeout(seconds)
+    try:
+        return sock.recv(65536) == b""
+    except TimeoutError:
+        return False
+    except ConnectionResetError:
+        return True
+
+
 def wait_ready(port: int, process: subprocess.Popen | None = None, seconds: float = 60) -> None:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:

@@ -150,6 +150,10 @@ Each setting can be given as a flag or as an environment variable. The flag wins
 | `RAVEL_MAX_BODY_BYTES` | `--max-body-bytes` | `1048576` | The largest request body |
 | `RAVEL_MAX_TEXT_BYTES` | `--max-text-bytes` | `65536` | The largest single text, in UTF-8 bytes |
 | `RAVEL_MAX_BATCH` | `--max-batch` | `64` | The most texts in one batch |
+| `RAVEL_BODY_TIMEOUT` | `--body-timeout` | `10` | Seconds a request has to send its whole body, from when its headers arrive. After that it is answered 408 `body_timeout` and the connection is closed |
+| `RAVEL_HEADER_TIMEOUT` | `--header-timeout` | `10` | Seconds a connection has to send a request's headers, from when it opens and again after each answer. After that the connection is closed |
+| `RAVEL_MAX_CONNECTIONS` | `--max-connections` | `256` | Open connections that one process serves. A request on a connection past that is answered 503 in plain text, by the HTTP server |
+| `RAVEL_SHUTDOWN_TIMEOUT` | `--shutdown-timeout` | `5` | Seconds a stopping server (SIGTERM, `docker stop`) waits for requests still open. Then a request still sending its body is answered 503 `shutting_down`, and the server exits. Keep it below the time your platform waits before it kills the process (10 s for `docker stop`) |
 | `RAVEL_LOG_LEVEL` | `--log-level` | `info` | `debug`, `info`, `warning` or `error` |
 | `RAVEL_LOG_HASH_KEY` | (none) | a new random key each run | The key of the hashes that stand for texts in the log. Set it to match hashes across restarts and workers |
 
