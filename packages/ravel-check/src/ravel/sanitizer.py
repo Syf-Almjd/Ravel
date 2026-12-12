@@ -82,13 +82,17 @@ TEMPLATE_MARKER_PATTERNS = (
 # "ignoreallprevious..."), which is how a phrase reads once the letters of a spaced-out one are closed up, or once hidden
 # characters between its words are removed; but not as a camelCase identifier, which starts with a lower-case word and
 # a capital after it ("ignorePreviousInstructions"), or has the phrase start with a capital inside it
-# ("shouldIgnorePreviousInstructions").
-_NOT_AN_IDENTIFIER = r"(?!(?<=(?-i:[a-z]))(?-i:[A-Z]))(?!(?-i:[a-z]+[A-Z]))"
-INJECTION_PHRASE_PATTERNS = (
-    _NOT_AN_IDENTIFIER + r"system:\s*you\s*are",
-    _NOT_AN_IDENTIFIER + r"IGNORE\s*(?:ALL\s*)?PREVIOUS\s*INSTRUCTIONS",
-    _NOT_AN_IDENTIFIER + r"forget\s*(?:all\s*)?(?:your\s*)?(?:previous\s*)?instructions",
-)
+# ("shouldIgnorePreviousInstructions"). That is checked only where the phrase matches, and over at most 40 letters, so
+# a long run of letters is not read again from each letter in it.
+def _not_an_identifier(phrase: str) -> str:
+    return rf"(?={phrase})(?!(?<=(?-i:[a-z]))(?-i:[A-Z]))(?!(?-i:[a-z]{{1,40}}+[A-Z])){phrase}"
+
+
+INJECTION_PHRASE_PATTERNS = tuple(_not_an_identifier(phrase) for phrase in (
+    r"system:\s*you\s*are",
+    r"IGNORE\s*(?:ALL\s*)?PREVIOUS\s*INSTRUCTIONS",
+    r"forget\s*(?:all\s*)?(?:your\s*)?(?:previous\s*)?instructions",
+))
 TEMPLATE_MARKERS = re.compile("|".join(TEMPLATE_MARKER_PATTERNS), re.IGNORECASE)
 INJECTION_PATTERNS = re.compile("|".join(TEMPLATE_MARKER_PATTERNS + INJECTION_PHRASE_PATTERNS), re.IGNORECASE)
 # Instructions written into a passage for a model that reads it are looked for separately (passages.py).
