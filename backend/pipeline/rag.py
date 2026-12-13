@@ -20,7 +20,6 @@ for small language models (SLMs) that have limited context windows.
 """
 
 import json
-import os
 
 import config
 from pipeline import PipelineContext
@@ -42,10 +41,7 @@ def _get_collection():
     try:
         import chromadb
 
-        persist_dir = os.path.join(
-            os.path.dirname(__file__), "..", config.CHROMA_PERSIST_DIR
-        )
-        _chroma_client = chromadb.PersistentClient(path=persist_dir)
+        _chroma_client = chromadb.PersistentClient(path=config.CHROMA_PERSIST_DIR)
 
         # Get or create the collection (like a table in a database)
         # cosine similarity measures how "close" two meanings are (1 = identical)

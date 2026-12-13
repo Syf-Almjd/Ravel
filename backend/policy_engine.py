@@ -9,7 +9,7 @@ They can adjust things like:
   - How many RAG results to retrieve
   - How strict the hallucination detection should be
 
-The policy is stored in data/security_policy.yaml and applied to config.py
+The policy is stored in security_policy.yaml in the data directory and applied to config.py
 at runtime. Changes take effect immediately — no restart needed.
 """
 
@@ -19,8 +19,8 @@ import yaml  # PyYAML — parses YAML config files
 
 import config
 
-# Where the policy file lives
-POLICY_FILE_PATH = os.path.join(os.path.dirname(__file__), "data", "security_policy.yaml")
+# Where the policy file lives: in the data directory, written with the default policy on first use
+POLICY_FILE_PATH = os.path.join(config.DATA_DIR, "security_policy.yaml")
 
 # Default policy — used if no policy file exists yet
 DEFAULT_POLICY = """# Ravel Active Security Policy Profile

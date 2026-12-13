@@ -9,6 +9,10 @@ import os
 import re
 from urllib.parse import urlsplit
 
+# Where the server writes its database, its token signing key, its security policy and its knowledge store:
+# RAVEL_DATA_DIR, else backend/data, beside the data the server ships with.
+DATA_DIR = os.environ.get("RAVEL_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
 # ─── SLM Backend ─────────────────────────────────────────────
 # These control which AI model Ravel talks to for generating responses.
 # Ollama is a local model runner — you can swap to any model it supports.
@@ -40,7 +44,7 @@ EASE_COT_THRESHOLD = 0.70      # Score below 0.7 → complex → COT; above → 
 # ─── DRAG / RAG (Step 4) ─────────────────────────────────────
 # DRAG fetches relevant knowledge from a vector database (ChromaDB)
 # to give the model extra context so it doesn't hallucinate.
-CHROMA_PERSIST_DIR = "data/chroma_db"  # Where ChromaDB stores its data on disk
+CHROMA_PERSIST_DIR = os.path.join(DATA_DIR, "chroma_db")  # Where ChromaDB stores its data on disk
 CHROMA_COLLECTION = "fact_cards"        # The name of our knowledge collection
 RAG_TOP_K = 3                  # How many relevant documents to fetch
 RAG_MIN_RELEVANCE = 0.65       # Only use documents that are 65%+ similar to the query
@@ -113,7 +117,6 @@ MAX_BODY_BYTES = body_limit(os.environ.get("RAVEL_MAX_BODY_BYTES"))
 API_DOCS = os.environ.get("RAVEL_API_DOCS", "").strip().lower() == "true"
 
 # ─── Auth & Database ──────────────────────────────────────────
-DATABASE_URL = "sqlite:///data/ravel.db"  # SQLite database file location
 JWT_EXPIRY_HOURS = 24       # How long a login token stays valid (24 hours)
 RATE_LIMIT_AUTH = 5         # Max login attempts per minute (prevents brute force)
 MEMORY_EXTRACTION_ENABLED = True   # Whether to auto-extract memories from chats
