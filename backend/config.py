@@ -67,16 +67,11 @@ RIS_WEIGHTS = {
 RIS_HIGH_THRESHOLD = 80   # Score ≥ 80 → PASS (response is good)
 RIS_LOW_THRESHOLD = 50    # Score < 50 → BLOCK (response is bad), between = WARN
 
-# ─── Telemetry ───────────────────────────────────────────────
-# Controls whether we track metrics (query counts, latencies, scores).
-TELEMETRY_ENABLED = True  # Set to False to disable all tracking
-
 # ─── Server ──────────────────────────────────────────────────
-# Where the FastAPI server listens and where to find the frontend files.
+# Where the FastAPI server listens.
 # `python app.py` listens on this machine only. Set HOST=0.0.0.0 to listen on every network interface.
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))  # The port the API runs on
-FRONTEND_DIR = "../frontend"  # Path to the Nuxt frontend (for serving static files)
 
 
 def origins(value: str) -> list[str]:
@@ -118,7 +113,5 @@ API_DOCS = os.environ.get("RAVEL_API_DOCS", "").strip().lower() == "true"
 
 # ─── Auth & Database ──────────────────────────────────────────
 JWT_EXPIRY_HOURS = 24       # How long a login token stays valid (24 hours)
-RATE_LIMIT_AUTH = 5         # Max login attempts per minute (prevents brute force)
 MEMORY_EXTRACTION_ENABLED = True   # Whether to auto-extract memories from chats
-MAX_MEMORIES_PER_USER = 500        # Cap on how many memories a user can store
 

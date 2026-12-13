@@ -4,6 +4,7 @@ Uses SQLAlchemy ORM with SQLite (a lightweight file-based database).
 Defines all tables and provides session management for the API.
 """
 
+import logging
 import os
 import threading
 from datetime import UTC, datetime
@@ -262,7 +263,7 @@ class SystemSetting(Base):
 def init_db():
     """Create all tables if they don't exist yet. Called once on server startup."""
     Base.metadata.create_all(bind=engine)
-    print("  Database initialized at:", DB_PATH)
+    logging.getLogger("ravel").info("Database ready at %s", DB_PATH)
 
 
 def in_session(work, *args):
