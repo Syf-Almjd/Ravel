@@ -5,12 +5,11 @@ keeps answering while they are open, and the server closes them once they have t
 
 import asyncio
 import time
-from urllib.parse import urlsplit
 
 import httpx
 import pytest
 import server_protocol
-from live import allow_many_files, live_server
+from live import allow_many_files, live_server, open_connections
 
 IDLE = 600  # Connections that send nothing
 SLOW = 50  # Connections that send part of a request's headers, then nothing more
@@ -33,8 +32,7 @@ async def closed_by_server(reader) -> bool:
 async def idle_connections(base):
     """Open the connections, check /api/health while they are open, then wait out the header timeout. Returns the
     health checks' statuses and how many connections the server closed."""
-    url = urlsplit(base)
-    streams = [await asyncio.open_connection(url.hostname, url.port) for _ in range(IDLE + SLOW)]
+    streams = await open_connections(base, IDLE + SLOW)
     opened = time.monotonic()
     for _, writer in streams[IDLE:]:
         writer.write(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\n")

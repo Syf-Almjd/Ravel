@@ -3,6 +3,7 @@ A copy of the backend served for real by uvicorn, its database in a file, for th
 handled at the same time.
 """
 
+import asyncio
 import json
 import os
 import shutil
@@ -147,6 +148,18 @@ def live_server(
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+async def open_connections(base: str, count: int) -> list:
+    """`count` connections to the server, opened 50 at a time, so that the system's queue of connections not yet
+    accepted (128 on macOS) never overflows. Returns their (reader, writer) pairs."""
+    host, port = base.removeprefix("http://").split(":")
+    streams = []
+    for _ in range(count):
+        streams.append(await asyncio.open_connection(host, int(port)))
+        if len(streams) % 50 == 0:
+            await asyncio.sleep(0.05)
+    return streams
 
 
 def client_for(base: str, connections: int = 200) -> httpx.AsyncClient:
