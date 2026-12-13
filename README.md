@@ -253,7 +253,7 @@ Registering an email that already has an account is answered 409. Registering lo
 
 ## 🔒 Security & Vulnerability Reporting
 
-Please review our [Security Policy](SECURITY.md) for details on supported versions and responsible disclosure. To report a security vulnerability, please submit a private advisory via GitHub or contact `security@ravel.dev`.
+Please review our [Security Policy](SECURITY.md) for details on supported versions and responsible disclosure. To report a security vulnerability, report it privately through GitHub: Security tab → Report a vulnerability (https://github.com/Syf-Almjd/Ravel/security/advisories/new).
 
 ---
 
