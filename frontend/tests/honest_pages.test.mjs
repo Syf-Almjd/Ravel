@@ -29,3 +29,11 @@ test('a chat shows no time to first token, which the server does not measure', (
   assert.equal(source('pages/chat/[id].vue').includes('ttft'), false)
   assert.equal(source('pages/docs.vue').includes('ttft'), false)
 })
+
+test('the docs page installs packages that exist, with their real API', () => {
+  const docs = source('pages/docs.vue')
+  for (const made of ['ravel-security-sdk', '@ravel/sdk', 'RavelClient(endpoint=']) assert.equal(docs.includes(made), false, made)
+  assert.match(docs, /pip install ravel-security<\/pre>/)
+  assert.match(docs, /from ravel import check/)
+  assert.match(docs, /npm install ravel-security<\/pre>/)
+})
