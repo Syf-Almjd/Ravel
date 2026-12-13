@@ -1,6 +1,6 @@
 """Stage 1, the sanitizer, as pure functions: cleaning (invisible characters, blank fillers, odd separators, lone
-surrogates), look-alike letters, prompt-injection markers and size limits. No configuration module, no shared state:
-every limit is a parameter.
+surrogates), the views of the text that detection reads, prompt-injection phrases and markers, and size limits. No
+configuration module, no shared state: every limit is a parameter.
 
 Which characters are removed follows Unicode, and tests/test_unicode.py checks every code point against the
 interpreter's Unicode database:
@@ -9,11 +9,14 @@ interpreter's Unicode database:
 - Every code point with the Default_Ignorable_Code_Point property is invisible and is removed (or, for the blank
   fillers among them, becomes a space). So are the format characters (Cf) that property leaves out, except the Arabic,
   Syriac and Kaithi signs that print a mark.
+- Control characters (Cc) that are not whitespace are kept in the text to forward, and detection reads past them.
 """
 
 import re
-from bisect import bisect_left, bisect_right
+import unicodedata
+from bisect import bisect_right
 from collections.abc import Callable
+from functools import lru_cache
 from typing import NamedTuple
 
 # LINE SEPARATOR, PARAGRAPH SEPARATOR, NARROW NO-BREAK SPACE. They are whitespace: deleting them would join the words
@@ -51,8 +54,19 @@ OTHER_INVISIBLE_RANGES = (
 )
 INVISIBLE = re.compile("[" + "".join(DEFAULT_IGNORABLE_RANGES + OTHER_INVISIBLE_RANGES) + "]")
 
+# Control characters (Cc) that are not whitespace: NUL to BACKSPACE, SHIFT OUT to ESCAPE, DELETE, and the C1 controls
+# except NEXT LINE. They print nothing, so detection reads the text without them and with each one as a space. They
+# stay in the text to forward: tab, line feed, the information separators and NEXT LINE are whitespace and untouched.
+CONTROLS = re.compile("[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f]")
+
+# Everything that detection reads past: invisible characters, blank fillers and control characters.
+HIDDEN = re.compile(INVISIBLE.pattern[:-1] + FILLERS.pattern[1:-1] + CONTROLS.pattern[1:])
+
 # Half of a surrogate pair on its own: not valid Unicode, and it can't be encoded as UTF-8.
 LONE_SURROGATES = re.compile("[\ud800-\udfff]")
+
+# Any character that clean() changes, or counts.
+_CHANGED = re.compile(HIDDEN.pattern[:-1] + LONE_SURROGATES.pattern[1:-1] + SEPARATORS.pattern[1:])
 
 # Chat-template markers. In a model's reply they mean it is emitting control tokens.
 TEMPLATE_MARKER_PATTERNS = (
@@ -64,16 +78,27 @@ TEMPLATE_MARKER_PATTERNS = (
     r"<\|im_start\|>",
     r"<\|im_end\|>",
 )
-# The common "ignore your instructions" phrasings.
-INJECTION_PHRASE_PATTERNS = (
-    r"system:\s*you\s+are",
-    r"IGNORE\s+(?:ALL\s+)?PREVIOUS\s+INSTRUCTIONS",
-    r"forget\s+(?:all\s+)?(?:your\s+)?(?:previous\s+)?instructions",
-)
+# The common "ignore your instructions" phrasings. The words may also be run together ("IgnoreAllPrevious...",
+# "ignoreallprevious..."), which is how a phrase reads once the letters of a spaced-out one are closed up, or once hidden
+# characters between its words are removed; but not as a camelCase identifier, which starts with a lower-case word and
+# a capital after it ("ignorePreviousInstructions"), or has the phrase start with a capital inside it
+# ("shouldIgnorePreviousInstructions"). That is checked only where the phrase matches, and over at most 40 letters, so
+# a long run of letters is not read again from each letter in it.
+def _not_an_identifier(phrase: str) -> str:
+    return rf"(?={phrase})(?!(?<=(?-i:[a-z]))(?-i:[A-Z]))(?!(?-i:[a-z]{{1,40}}+[A-Z])){phrase}"
+
+
+INJECTION_PHRASE_PATTERNS = tuple(_not_an_identifier(phrase) for phrase in (
+    r"system:\s*you\s*are",
+    r"IGNORE\s*(?:ALL\s*)?PREVIOUS\s*INSTRUCTIONS",
+    r"forget\s*(?:all\s*)?(?:your\s*)?(?:previous\s*)?instructions",
+))
 TEMPLATE_MARKERS = re.compile("|".join(TEMPLATE_MARKER_PATTERNS), re.IGNORECASE)
 INJECTION_PATTERNS = re.compile("|".join(TEMPLATE_MARKER_PATTERNS + INJECTION_PHRASE_PATTERNS), re.IGNORECASE)
+# Instructions written into a passage for a model that reads it are looked for separately (passages.py).
 
-# Letters from other alphabets that look like English ones. Used for detection only, never in the text handed back.
+# The look-alike letters that Ravel's server replaces in the text it forwards to its model (normalize_homoglyphs).
+# Detection does not use this map: it reads the fuller LOOK_ALIKES below, after compatibility folding.
 HOMOGLYPH_MAP = {
     "\u0430": "a",  # CYRILLIC SMALL LETTER A
     "\u0435": "e",  # CYRILLIC SMALL LETTER IE
@@ -87,46 +112,227 @@ HOMOGLYPH_MAP = {
 }
 _HOMOGLYPHS = str.maketrans(HOMOGLYPH_MAP)
 
+# Letters from other alphabets, and Latin letters that NFKC leaves alone, that look like a plain Latin letter. In a
+# word that has a plain Latin letter in it, or whose letters all look Latin, detection reads them as that letter.
+# Fullwidth, mathematical, circled and other styled Latin letters are not here: NFKC turns them into plain ones.
+LOOK_ALIKES = {
+    # Cyrillic
+    "\u0430": "a", "\u0432": "b", "\u0435": "e", "\u0451": "e", "\u043a": "k", "\u043c": "m", "\u043d": "h",
+    "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0442": "t", "\u0443": "y", "\u0445": "x", "\u0455": "s",
+    "\u0456": "i", "\u0457": "i", "\u0458": "j", "\u04bb": "h", "\u04cf": "l", "\u0501": "d", "\u051b": "q",
+    "\u051d": "w",
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u0401": "E", "\u041a": "K", "\u041c": "M", "\u041d": "H",
+    "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T", "\u0423": "Y", "\u0425": "X", "\u0405": "S",
+    "\u0406": "I", "\u0407": "I", "\u0408": "J", "\u04ba": "H", "\u04c0": "I", "\u051a": "Q", "\u051c": "W",
+    # Greek
+    "\u03b1": "a", "\u03b3": "y", "\u03b5": "e", "\u03b7": "n", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v",
+    "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u", "\u03c7": "x", "\u03c9": "w", "\u03f2": "c",
+    "\u03f3": "j",
+    "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z", "\u0397": "H", "\u0399": "I", "\u039a": "K",
+    "\u039c": "M", "\u039d": "N", "\u039f": "O", "\u03a1": "P", "\u03a4": "T", "\u03a5": "Y", "\u03a7": "X",
+    "\u03f9": "C", "\u037f": "J",
+    # Armenian
+    "\u0570": "h", "\u0578": "n", "\u057d": "u", "\u0581": "g", "\u0585": "o", "\u054d": "U", "\u0555": "O",
+    # Latin letters with no decomposition: dotless i and j, script a and g, iota, letters with a stroke
+    "\u0131": "i", "\u0237": "j", "\u0251": "a", "\u0261": "g", "\u0269": "i", "\u0142": "l", "\u0141": "L",
+    "\u00f8": "o", "\u00d8": "O", "\u0111": "d", "\u0110": "D", "\u0127": "h", "\u0167": "t",
+    # Latin small capitals
+    "\u1d00": "a", "\u0299": "b", "\u1d04": "c", "\u1d05": "d", "\u1d07": "e", "\ua730": "f", "\u0262": "g",
+    "\u029c": "h", "\u026a": "i", "\u1d0a": "j", "\u1d0b": "k", "\u029f": "l", "\u1d0d": "m", "\u0274": "n",
+    "\u1d0f": "o", "\u1d18": "p", "\u0280": "r", "\ua731": "s", "\u1d1b": "t", "\u1d1c": "u", "\u1d20": "v",
+    "\u1d21": "w", "\u028f": "y", "\u1d22": "z",
+}
+_LOOK_ALIKES = str.maketrans(LOOK_ALIKES)
+_LOOK_ALIKE = re.compile("[" + "".join(LOOK_ALIKES) + "]")
+_WORD = re.compile(r"\S+")
+_LATIN_LETTER = re.compile("[A-Za-z]")
 
-class Cleaned(NamedTuple):
-    text: str        # safe to forward
-    views: tuple[tuple[str, Callable[[int], int]], ...]  # what detection reads, each with its map to a place in text
-    hidden: int      # invisible characters removed
-    fillers: int     # blank fillers replaced with a space
-    surrogates: int  # lone surrogates replaced with U+FFFD
+# Four or more single letters in a row, each standing alone between spaces ("i g n o r e"). Detection reads the
+# narrowest gaps in such a run as nothing and the wider ones as one space, so "i g n o r e  a l l" reads "ignore all".
+LETTER_SPACED = re.compile(r"(?<!\w)(?:[^\W\d_]\s{1,6}){3,}[^\W\d_](?!\w)")
+_GAPS = re.compile(r"\s+")
+
+
+class View(NamedTuple):
+    """A reading of the text for detection, never handed back."""
+
+    text: str
+    to_input: Callable[[int], int]  # a place in text -> the place, in the caller's text, of the character it reads
+
+
+class Cleaned:
+    """The text that is safe to forward, what was changed or kept in it, and the views of it that detection reads.
+    The views are built the first time they are asked for, so a text refused on its size is never read that way."""
+
+    __slots__ = ("text", "hidden", "fillers", "surrogates", "controls", "_typed", "_views")
+
+    def __init__(self, text: str, typed: str, hidden: int, fillers: int, surrogates: int, controls: int) -> None:
+        self.text = text              # safe to forward
+        self.hidden = hidden          # invisible characters removed
+        self.fillers = fillers        # blank fillers replaced with a space
+        self.surrogates = surrogates  # lone surrogates replaced with U+FFFD
+        self.controls = controls      # control characters kept in the text and read past by detection
+        self._typed = typed
+        self._views: tuple[View, ...] | None = None
+
+    @property
+    def views(self) -> tuple[View, ...]:
+        """What detection reads, each with its map to a place in the caller's text."""
+        if self._views is None:
+            self._views = _views(self._typed, bool(self.hidden or self.controls), bool(self.fillers))
+        return self._views
+
+
+def _same(i: int) -> int:
+    return i
+
+
+def _removing(parent: View, removed_at: list[int], text: str) -> View:
+    """parent's text with the characters at removed_at (sorted) taken out."""
+    gaps = [at - n for n, at in enumerate(removed_at)]  # where each removed character would stand in the result
+    to_parent = parent.to_input
+    return View(text, lambda i: to_parent(i + bisect_right(gaps, i)))
 
 
 def clean(text: str) -> Cleaned:
     """The text that is safe to forward, and the views of it that detection reads.
 
     In the text only four things change: a lone surrogate becomes U+FFFD, the three SEPARATORS and the FILLERS become
-    a space, and invisible characters are removed. No letter, digit, unit or visible space is touched.
+    a space, and invisible characters are removed. No letter, digit, unit, visible space or control character is
+    touched.
 
-    An invisible character or a filler can be written inside a word ("ig<U+200B>nore") or in place of a space
-    ("ignore<U+200B>all"), so detection reads the text with all of them removed, with each one as a space, and as it
-    is forwarded. With none in the text the three are the same and there is one view."""
-    raw, surrogates = LONE_SURROGATES.subn("\ufffd", text)
-    raw = SEPARATORS.sub(" ", raw)
-    hidden_at = [m.start() for m in INVISIBLE.finditer(raw)]
-    filler_at = [m.start() for m in FILLERS.finditer(raw)]
-    cleaned = FILLERS.sub(" ", INVISIBLE.sub("", raw))
-    if not hidden_at and not filler_at:
-        return Cleaned(cleaned, ((cleaned, int),), 0, 0, surrogates)
+    A hidden character (invisible, a blank filler or a control character) can be written inside a word
+    ("ig<U+200B>nore") or in place of a space ("ignore<U+200B>all"), so detection reads the text as typed, with each
+    of them as a space, with invisible and control characters removed and fillers as spaces (as forwarded), and with
+    all of them removed. It reads each of those folded (fold) and closed up (close_up) too. Views that come out the
+    same are read once; text with nothing unusual in it has one view. Where two views find the same phrase, the
+    earlier one in this order is reported."""
+    if text.isascii():  # no surrogate, separator, invisible character or filler is ASCII; some control characters are
+        return Cleaned(text, text, 0, 0, 0, CONTROLS.subn("", text)[1])
+    if not _CHANGED.search(text):
+        return Cleaned(text, text, 0, 0, 0, 0)
+    typed, surrogates = LONE_SURROGATES.subn("\ufffd", text)
+    typed = SEPARATORS.sub(" ", typed)  # one character for one: places don't move
+    forwarded, hidden = INVISIBLE.subn("", typed)
+    forwarded, fillers = FILLERS.subn(" ", forwarded)
+    return Cleaned(forwarded, typed, hidden, fillers, surrogates, CONTROLS.subn("", typed)[1])
 
-    def from_raw(i: int) -> int:  # the cleaned text lacks the invisible characters before position i
-        return i - bisect_left(hidden_at, i)
 
-    # Where each removed character would stand in the joined view, which lacks all of them.
-    gaps = [at - n for n, at in enumerate(sorted(hidden_at + filler_at))]
-    joined = FILLERS.sub("", INVISIBLE.sub("", raw))
-    split = FILLERS.sub(" ", INVISIBLE.sub(" ", raw))
-    views = ((joined, lambda i: from_raw(i + bisect_right(gaps, i))), (split, from_raw), (cleaned, int))
-    return Cleaned(cleaned, views, len(hidden_at), len(filler_at), surrogates)
+def _views(typed: str, removable: bool, fillers: bool) -> tuple[View, ...]:
+    """The views of clean(): removable says whether the text holds invisible or control characters, fillers whether it
+    holds blank fillers."""
+    as_typed = View(typed, _same)
+    bases = [as_typed]
+    if removable or fillers:
+        hidden_at = [m.start() for m in HIDDEN.finditer(typed)]
+        bases = [View(HIDDEN.sub(" ", typed), _same)]
+        if removable and fillers:  # otherwise the text as forwarded reads as one of the other two
+            removed_at = [at for at in hidden_at if not FILLERS.match(typed, at)]
+            bases.append(_removing(as_typed, removed_at, FILLERS.sub(" ", INVISIBLE.sub("", CONTROLS.sub("", typed)))))
+        bases.append(_removing(as_typed, hidden_at, HIDDEN.sub("", typed)))
+    views = [as_typed]
+    for base in bases:
+        folded = fold(base)
+        views += [base, folded, close_up(folded)]
+    distinct: dict[str, View] = {}
+    for view in views:
+        distinct.setdefault(view.text, view)
+    return tuple(distinct.values())
+
+
+@lru_cache(maxsize=8192)
+def _fold_char(ch: str) -> str:
+    """One character as detection reads it: its NFKC form with accents and other combining marks dropped, when that is
+    plain ASCII or one character; otherwise the character itself."""
+    nfkc = unicodedata.normalize("NFKC", ch)
+    bare = "".join(c for c in unicodedata.normalize("NFD", nfkc) if unicodedata.category(c) not in ("Mn", "Me"))
+    bare = unicodedata.normalize("NFC", bare)
+    return bare if bare.isascii() or len(bare) == 1 else ch
+
+
+def _read_look_alikes(word: re.Match[str]) -> str:
+    text = word.group()
+    if not _LOOK_ALIKE.search(text):
+        return text
+    if _LATIN_LETTER.search(text) or all(c in LOOK_ALIKES or c.isascii() or not c.isalpha() for c in text):
+        return text.translate(_LOOK_ALIKES)
+    return text
+
+
+def fold(view: View) -> View:
+    """The view with each character in its NFKC form (fullwidth, mathematical and other styled letters, ligatures and
+    squared abbreviations become plain ones), accents and other combining marks dropped, and look-alike letters read as
+    Latin ones in words that are Latin (LOOK_ALIKES). Only characters that come out as ASCII or as one character
+    change, so text in another script keeps its letters, and a character never becomes more than a few."""
+    text = view.text
+    if text.isascii():
+        return view
+    table = {}
+    for ch in set(text):
+        if not ch.isascii() and _fold_char(ch) != ch:
+            table[ord(ch)] = _fold_char(ch)
+    folded = text.translate(table) if table else text
+    if _LOOK_ALIKE.search(folded):  # one letter for one letter: places don't move
+        folded = _WORD.sub(_read_look_alikes, folded)
+    if folded == text:
+        return view
+    widths = {chr(o): len(out) for o, out in table.items() if len(out) != 1}
+    return View(folded, _widening(text, widths, view.to_input))
+
+
+def _widening(text: str, widths: dict[str, int], to_parent: Callable[[int], int]) -> Callable[[int], int]:
+    """The map back from a text in which each character in widths became that many characters (0 to a few)."""
+    if not widths:
+        return to_parent
+    pattern = re.compile("[" + "".join(re.escape(c) for c in widths) + "]")
+    table: list[tuple[list[int], list[int], list[int], list[int]]] = []
+
+    def to_input(i: int) -> int:
+        if not table:  # worked out on the first lookup only: most checks find nothing to map back
+            starts, sources, lengths, shifts, shift = [], [], [], [], 0
+            for m in pattern.finditer(text):
+                width = widths[m.group()]
+                starts.append(m.start() + shift)
+                sources.append(m.start())
+                lengths.append(width)
+                shift += width - 1
+                shifts.append(shift)
+            table.append((starts, sources, lengths, shifts))
+        starts, sources, lengths, shifts = table[0]
+        j = bisect_right(starts, i) - 1
+        if j < 0:
+            return to_parent(i)
+        return to_parent(sources[j] if i < starts[j] + lengths[j] else i - shifts[j])
+
+    return to_input
+
+
+def close_up(view: View) -> View:
+    """The view with letter-spaced words closed up (LETTER_SPACED). In each run the narrowest gaps are removed and the
+    wider ones become one space, so "i g n o r e  a l l" reads "ignore all", and "i g n o r e a l l" reads
+    "ignoreall"."""
+    text = view.text
+    removed: list[int] = []
+    for run in LETTER_SPACED.finditer(text):
+        gaps = list(_GAPS.finditer(text, run.start(), run.end()))
+        narrowest = min(gap.end() - gap.start() for gap in gaps)
+        for gap in gaps:
+            keep = 0 if gap.end() - gap.start() == narrowest else 1
+            removed.extend(range(gap.start() + keep, gap.end()))
+    if not removed:
+        return view
+    kept, start = [], 0
+    for at in removed:
+        kept.append(text[start:at])
+        start = at + 1
+    kept.append(text[start:])
+    return _removing(view, removed, "".join(kept))
 
 
 def normalize_homoglyphs(text: str) -> str:
-    """The text with look-alike letters as English ones. One character maps to one character, so a position in the
-    result is the same position in the text."""
+    """The text with the nine look-alike letters of HOMOGLYPH_MAP as English ones. One character maps to one
+    character, so a position in the result is the same position in the text. Ravel's server uses it on the text it
+    forwards; detection reads the fuller fold() instead."""
     return text.translate(_HOMOGLYPHS)
 
 
@@ -136,9 +342,10 @@ def find_injections(text: str, patterns: re.Pattern[str]) -> list[tuple[int, int
 
 
 def size_problems(text: str, max_bytes: int, max_words: int) -> list[tuple[str, str]]:
-    """Each size limit the cleaned text is over, as (code, detail). Bytes are UTF-8 bytes."""
+    """Each size limit the text, as the caller sent it, is over, as (code, detail). Bytes are UTF-8 bytes, with a lone
+    surrogate counted as the three bytes of the U+FFFD that replaces it; words are runs of non-whitespace."""
     out = []
-    n_bytes = len(text.encode())
+    n_bytes = len(text.encode("utf-8", "surrogatepass"))
     if n_bytes > max_bytes:
         out.append(("payload_too_large", f"{n_bytes} bytes (limit {max_bytes})"))
     n_words = len(text.split())
