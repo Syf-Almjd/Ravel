@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main ]
 
+# The jobs only read the repository
+permissions:
+  contents: read
+
 jobs:
   backend-test:
     name: Backend Lint & Test Suite
