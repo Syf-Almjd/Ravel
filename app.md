@@ -331,7 +331,7 @@ pipeline.add("ris", RISScorer())
 | `/api/policy` | GET/POST | View/update security policy (YAML) | Admin |
 | `/api/benchmark` | POST | Run pipeline benchmarks | Admin |
 | `/api/reset`, `/api/reset-metrics` | POST | Reset telemetry and request history | Admin |
-| `/api/health` | GET | Health check + Ollama connectivity (Ollama asked at most once every 10 seconds; the default model named only after a login) | No |
+| `/api/health` | GET | Health check + Ollama connectivity (Ollama asked at most once every 10 seconds; names no model and uses no database connection) | No |
 | `/api/telemetry` | GET | Telemetry of the caller's requests (all requests for an admin) | Yes |
 | `/api/requests/history` | GET | The caller's request history (all requests for an admin) | Yes |
 

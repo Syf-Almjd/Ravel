@@ -4,20 +4,24 @@ Handles JWT token creation/validation, rate limiting, and route protection.
 This is the "gatekeeper" — it checks who you are before letting you access routes.
 """
 
+import hashlib
+import hmac
 import math
 import os
+import re
 import secrets  # For generating cryptographically secure random values
+import threading
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import jwt  # PyJWT — JSON Web Token library for creating/verifying tokens
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session as DBSession
 
 import config
 from database import Session as SessionModel
-from database import User, get_db
+from database import User, get_db, in_session
 
 # ─── JWT Configuration ───────────────────────────────────────
 # JWT tokens are how we keep users logged in without storing passwords in cookies.
@@ -95,7 +99,9 @@ def decode_jwt(token: str) -> dict:
 # ─── Rate Limiter ────────────────────────────────────────────
 # Limits how many login attempts are made per client address, and how many prompts each account sends to the model.
 # The counts live in this process: run one server process, or put a shared limiter in front of several.
+# Route handlers run in worker threads, so every read and write of the two stores below holds this lock.
 
+_limits_lock = threading.RLock()
 _rate_limit_store: dict[str, list[float]] = {}  # key (an address or an account) → times of its attempts
 RATE_LIMIT_MAX = 5       # Max 5 login attempts per window
 RATE_LIMIT_WINDOW = 60   # Within 60 seconds
@@ -105,19 +111,25 @@ LOGIN_LIMITED = "Too many authentication attempts. Try again in 60 seconds."
 
 def check_rate_limit(key: str, limit: int = RATE_LIMIT_MAX, detail: str = LOGIN_LIMITED):
     """Count an attempt for this key. Raises 429 once the key has made `limit` attempts in the window."""
-    now = time.time()
-    if len(_rate_limit_store) >= RATE_LIMIT_KEYS:
-        for old in [k for k, times in _rate_limit_store.items() if now - times[-1] >= RATE_LIMIT_WINDOW]:
-            del _rate_limit_store[old]
+    with _limits_lock:
+        now = time.time()
+        _drop_old_keys(_rate_limit_store, RATE_LIMIT_WINDOW, now)
 
-    # Keep only the attempts inside the window
-    recent = [t for t in _rate_limit_store.get(key, ()) if now - t < RATE_LIMIT_WINDOW]
-    if len(recent) >= limit:
-        raise HTTPException(status_code=429, detail=detail)
+        # Keep only the attempts inside the window
+        recent = [t for t in _rate_limit_store.get(key, ()) if now - t < RATE_LIMIT_WINDOW]
+        if len(recent) >= limit:
+            raise HTTPException(status_code=429, detail=detail)
 
-    # Record this attempt
-    recent.append(now)
-    _rate_limit_store[key] = recent
+        # Record this attempt
+        recent.append(now)
+        _rate_limit_store[key] = recent
+
+
+def _drop_old_keys(store: dict[str, list[float]], window: float, now: float):
+    """Above RATE_LIMIT_KEYS keys, drop the keys whose last time is older than the window. Called holding the lock."""
+    if len(store) >= RATE_LIMIT_KEYS:
+        for old in [k for k, times in store.items() if now - times[-1] >= window]:
+            del store[old]
 
 
 # ─── Failed logins on an account ─────────────────────────────
@@ -125,29 +137,43 @@ def check_rate_limit(key: str, limit: int = RATE_LIMIT_MAX, detail: str = LOGIN_
 # After 5 of them, the next attempt on the account has to wait 1 second after the last failure, and the wait
 # doubles with each new failure, up to 5 minutes. An address with no failed login on the account in those
 # 15 minutes does not wait, so failures from elsewhere don't keep the owner out, unless the account has had
-# 20 or more failed logins in that time.
+# 20 or more failed logins in that time. A browser that has logged in to the account before (it has the account's
+# device cookie) waits from 100 failed logins instead of 20, and like any other when its own address has failed.
+# An attempt counts as a failed login from the moment it starts until its password is found correct, so attempts
+# made at the same time each see the others.
 
 LOGIN_FAILURE_WINDOW = 900   # Seconds a failed login is remembered
 LOGIN_FREE_FAILURES = 5      # Failed logins on an account before an attempt has to wait
 LOGIN_MAX_WAIT = 300         # The longest wait, in seconds
 LOGIN_ATTACK_FAILURES = 20   # From this many failed logins on an account, every address waits
-_failed_logins: dict[str, list[float]] = {}  # "account:<email>" and "account:<email>|<address>" → failure times
+LOGIN_DEVICE_ATTACK_FAILURES = 100  # From this many, a browser with the account's device cookie waits too
+_failed_logins: dict[str, list[float]] = {}  # "account:<hash>" and "account:<hash>|<address>" → failure times
+
+
+def _account_key(account: str) -> str:
+    """The store's key for an account: a hash of its email, trimmed and lower-cased, so that every spelling of the
+    email counts on the same account and a key is the same size whatever the email."""
+    return "account:" + hashlib.sha256(account.strip().lower().encode("utf-8")).hexdigest()
 
 
 def _recent_failures(key: str, now: float) -> list[float]:
     return [t for t in _failed_logins.get(key, ()) if now - t < LOGIN_FAILURE_WINDOW]
 
 
-def check_login_wait(account: str, address: str):
-    """Raises 429, with Retry-After, when an attempt on this account from this address comes before its wait is over."""
-    now = time.time()
-    failures = _recent_failures(f"account:{account}", now)
-    if len(failures) < LOGIN_FREE_FAILURES:
-        return
-    if len(failures) < LOGIN_ATTACK_FAILURES and not _recent_failures(f"account:{account}|{address}", now):
-        return
-    wait = min(2 ** (len(failures) - LOGIN_FREE_FAILURES), LOGIN_MAX_WAIT)
-    remaining = failures[-1] + wait - now
+def check_login_wait(account: str, address: str, known_device: bool = False):
+    """Raises 429, with Retry-After, when an attempt on this account from this address comes before its wait is over.
+    known_device: the attempt comes from a browser that has logged in to this account before."""
+    with _limits_lock:
+        now = time.time()
+        key = _account_key(account)
+        failures = _recent_failures(key, now)
+        if len(failures) < LOGIN_FREE_FAILURES:
+            return
+        under_attack = len(failures) >= (LOGIN_DEVICE_ATTACK_FAILURES if known_device else LOGIN_ATTACK_FAILURES)
+        if not under_attack and not _recent_failures(f"{key}|{address}", now):
+            return
+        wait = min(2 ** (len(failures) - LOGIN_FREE_FAILURES), LOGIN_MAX_WAIT)
+        remaining = failures[-1] + wait - now
     if remaining > 0:
         seconds = math.ceil(remaining)
         raise HTTPException(
@@ -157,14 +183,79 @@ def check_login_wait(account: str, address: str):
         )
 
 
-def record_failed_login(account: str, address: str):
-    """Remember a failed login on this account from this address."""
-    now = time.time()
-    if len(_failed_logins) >= RATE_LIMIT_KEYS:
-        for old in [k for k, times in _failed_logins.items() if now - times[-1] >= LOGIN_FAILURE_WINDOW]:
-            del _failed_logins[old]
-    for key in (f"account:{account}", f"account:{account}|{address}"):
-        _failed_logins[key] = [*_recent_failures(key, now), now]
+def record_failed_login(account: str, address: str) -> float:
+    """Remember a failed login on this account from this address. Returns the time it was recorded at."""
+    with _limits_lock:
+        now = time.time()
+        _drop_old_keys(_failed_logins, LOGIN_FAILURE_WINDOW, now)
+        account_key = _account_key(account)
+        for key in (account_key, f"{account_key}|{address}"):
+            _failed_logins[key] = [*_recent_failures(key, now), now]
+        return now
+
+
+def start_login_attempt(account: str, address: str, known_device: bool = False) -> float:
+    """check_login_wait, then count the attempt as a failed login, in one step. Returns the time it was counted at,
+    which login_succeeded takes once the password is found correct."""
+    with _limits_lock:
+        check_login_wait(account, address, known_device)
+        return record_failed_login(account, address)
+
+
+def login_succeeded(account: str, address: str, started: float):
+    """Take back the failed login that start_login_attempt counted at `started`."""
+    account_key = _account_key(account)
+    with _limits_lock:
+        for key in (account_key, f"{account_key}|{address}"):
+            times = _failed_logins.get(key, [])
+            if started in times:
+                times.remove(started)
+            if not times:
+                _failed_logins.pop(key, None)
+
+
+# ─── Device cookie ───────────────────────────────────────────
+# A login gives the browser a cookie that says it has logged in to this account: the account's id, when it was
+# given, and an HMAC of both and of the account's password hash, made with the server's secret, so that setting a
+# new password ends every cookie given before it. It is HttpOnly and SameSite=Strict, sent only to /api/auth, kept
+# for a year, and cleared at logout.
+
+DEVICE_COOKIE = "ravel_device"
+DEVICE_COOKIE_PATH = "/api/auth"
+DEVICE_MAX_AGE = 365 * 24 * 3600  # Seconds
+
+
+def _device_mac(user: User, issued: int) -> str:
+    message = f"ravel-device:{user.id}:{issued}:{user.password_hash}"
+    return hmac.new(JWT_SECRET.encode(), message.encode(), hashlib.sha256).hexdigest()
+
+
+def _device_cookie_options(request: Request) -> dict:
+    """Secure when the request came over HTTPS."""
+    return {"path": DEVICE_COOKIE_PATH, "httponly": True, "samesite": "strict", "secure": request.url.scheme == "https"}
+
+
+def give_device_cookie(response: Response, request: Request, user: User):
+    """Give the browser the device cookie of this account."""
+    issued = int(time.time())
+    value = f"{user.id}.{issued}.{_device_mac(user, issued)}"
+    response.set_cookie(DEVICE_COOKIE, value, max_age=DEVICE_MAX_AGE, **_device_cookie_options(request))
+
+
+def clear_device_cookie(response: Response, request: Request):
+    response.delete_cookie(DEVICE_COOKIE, **_device_cookie_options(request))
+
+
+def known_device(request: Request, user: User) -> bool:
+    """Whether the request carries a device cookie, still in date, that this server made for this account since its
+    password was last set. A cookie in any other form counts as no cookie."""
+    parts = request.cookies.get(DEVICE_COOKIE, "").split(".")
+    if len(parts) != 3 or parts[0] != user.id or not re.fullmatch(r"[1-9][0-9]{0,11}", parts[1]):
+        return False
+    if not re.fullmatch(r"[0-9a-f]{64}", parts[2]):
+        return False
+    issued = int(parts[1])
+    return 0 <= time.time() - issued < DEVICE_MAX_AGE and hmac.compare_digest(parts[2], _device_mac(user, issued))
 
 
 # ─── FastAPI Dependencies ────────────────────────────────────
@@ -180,7 +271,7 @@ def _extract_token(request: Request) -> str | None:
     return None
 
 
-async def get_current_user(
+def get_current_user(
     request: Request,
     db: DBSession = Depends(get_db),
 ) -> User | None:
@@ -212,20 +303,20 @@ async def get_current_user(
     return user
 
 
-async def require_auth(
+def require_auth(
     request: Request,
     db: DBSession = Depends(get_db),
 ) -> User:
     """FastAPI dependency — use this to protect a route.
     Returns the authenticated User, or raises 401 if not logged in.
     Usage: `user: User = Depends(require_auth)`"""
-    user = await get_current_user(request, db)
+    user = get_current_user(request, db)
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required")
     return user
 
 
-async def require_admin(
+def require_admin(
     user: User = Depends(require_auth),
 ) -> User:
     """FastAPI dependency — use this to restrict a route to admins only.
@@ -236,7 +327,37 @@ async def require_admin(
     return user
 
 
-async def limit_model_requests(user: User = Depends(require_auth)) -> User:
+def require_auth_briefly(request: Request) -> User:
+    """require_auth, in a database session of its own that is closed before the route runs, so that a route that waits
+    on the model holds no database connection, nor a place among get_db's, while it waits. The User comes back with
+    its columns loaded."""
+    return in_session(lambda db: require_auth(request, db))
+
+
+MAX_MODEL_REQUESTS = 20  # Requests that wait on the model at once; another is answered 503, with Retry-After
+_model_requests = 0
+
+
+async def model_place():
+    """FastAPI dependency for a route that asks the model: one of MAX_MODEL_REQUESTS places, held until the request
+    ends, so that requests for the model can't take every worker and connection from the others. Runs on the event
+    loop, so the count needs no lock."""
+    global _model_requests
+    if _model_requests >= MAX_MODEL_REQUESTS:
+        raise HTTPException(503, "The model is busy. Try again in a few seconds.", headers={"Retry-After": "5"})
+    _model_requests += 1
+    try:
+        yield
+    finally:
+        _model_requests -= 1
+
+
+def admin_model_request(_place=Depends(model_place), user: User = Depends(require_auth_briefly)) -> User:
+    """FastAPI dependency for a route that asks the model, for admins only."""
+    return require_admin(user)
+
+
+def limit_model_requests(_place=Depends(model_place), user: User = Depends(require_auth_briefly)) -> User:
     """FastAPI dependency for a route that sends a prompt to the model.
     Returns the authenticated User, or raises 429 once a user who is not an admin has sent the limit for the window."""
     if user.role != "admin":

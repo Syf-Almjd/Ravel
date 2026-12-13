@@ -109,3 +109,12 @@ def test_the_default_model_is_listed_once_and_first(db_session):
                         database.SystemSetting(key="default_model", value="b:2")])
     db_session.commit()
     assert admin.allowed_models(db_session) == ["b:2", "a:1"]
+
+
+@pytest.mark.parametrize("path", ["/api/query", "/api/chat"])
+@pytest.mark.parametrize("spelling", ["GEMMA3:1B", "Gemma3:1b", " gemma3:1b", "gemma3:1b ", "gemma3:1b\n", "gemma3 :1b"])
+def test_the_model_check_takes_only_the_exact_name(client, regular_user, models, path, spelling):
+    assert config.MODEL_NAME == "gemma3:1b"
+    _, headers = regular_user
+    assert ask(client, headers, path, spelling).status_code == 400
+    assert models == []
