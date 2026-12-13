@@ -6,9 +6,9 @@
 [![Nuxt 4 / Vue 3](https://img.shields.io/badge/frontend-Nuxt%204%20%7C%20Vue%203-00DC82.svg)](https://nuxt.com/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-> **Protect agents, tools, memory, RAG, and execution workflows — without sacrificing Small Language Model (SLM) latency.**
+> **Check the prompts sent to a small language model, and score its answers, without a second model call.**
 
-Ravel is an enterprise-grade runtime security platform designed specifically to safeguard autonomous AI agents and Small Language Models (SLMs). Traditional AI guardrails rely on secondary LLMs (LLM-as-a-judge) that introduce 200–500ms of latency, wiping out the speed advantage of SLMs. 
+Ravel is a runtime security platform for Small Language Models (SLMs) and the agents built on them. Many AI guardrails ask a second LLM to judge each request (LLM-as-a-judge), which adds a model call to every request.
 
 Ravel takes another approach, **Selective Compute Defense-in-Depth**: a multi-stage pipeline of heuristics and a calibrated classifier that runs before the model, asks the model to reason step by step (Chain-of-Thought) only when a query looks complex, and scores the answer afterwards.
 
@@ -222,7 +222,7 @@ Registering an email that already has an account is answered 409. Registering lo
 | `POST` | `/api/query` | Single-turn prompt submission through the security pipeline |
 | `POST` | `/api/query/raw` | **admin** Bypass security pipeline for red-team benchmarking |
 | `GET` | `/api/models` | The models a request may name, the default first |
-| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open). Ollama is asked at most once every 10 seconds. It names no model and uses no database connection |
+| `GET` | `/api/health` | Healthcheck, the server's version and Ollama connectivity status (open). Ollama is asked at most once every 10 seconds. It names no model and uses no database connection |
 | `GET` | `/api/telemetry` | Latency metrics of the caller's own requests; of every request for an admin |
 | `GET` | `/api/requests/history` | The caller's own processed queries; every query for an admin |
 | `POST` | `/api/reset-metrics` | **admin** Reset telemetry counters and transaction logs |

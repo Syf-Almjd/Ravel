@@ -28,7 +28,7 @@
         <!-- QUICKSTART -->
         <div v-if="activeDoc === 'quickstart'" class="doc-section fade-in">
           <h3>Quickstart Integration Guide</h3>
-          <p class="text-muted margin-bottom-sm">Deploy and test zero-trust security layers locally in under 5 minutes.</p>
+          <p class="text-muted margin-bottom-sm">Run Ravel and its model server locally with Docker Compose, and send a prompt through its checks.</p>
           
           <h5 class="margin-top-md">1. Start Ravel via Docker Compose</h5>
           <p class="margin-bottom-sm">Starts the Ravel server and an Ollama server beside it. Set the admin account first, then run from the repository's root:</p>
@@ -63,7 +63,7 @@ curl -X POST http://localhost:8000/api/chat \
               <span class="badge badge-success font-bold">POST</span>
               <code class="mono">/api/chat</code>
             </div>
-            <p class="section-desc margin-top-sm">Submits prompt payloads to the 7-stage security gateway pipeline. Evaluates injections, reasoning routes, vector context RAG injection, and contrasted layer decoding.</p>
+            <p class="section-desc margin-top-sm">Sends a prompt through the 7-stage pipeline: the sanitizer and the guard before the model, routing and fact-card retrieval, the model's answer, then the DoLa check (a heuristic on the answer's words) and the RIS score.</p>
             
             <h6 class="margin-top-sm">Request Payload (JSON)</h6>
             <pre class="code-box-display select-text">{
@@ -75,7 +75,7 @@ curl -X POST http://localhost:8000/api/chat \
   "enable_dola": true         // Toggle the hallucination check on the answer
 }</pre>
 
-            <h6 class="margin-top-sm">Response Content (JSON)</h6>
+            <h6 class="margin-top-sm">Response Content (JSON, example values)</h6>
             <pre class="code-box-display select-text">{
   "response": "string",       // Sanitized generation response
   "metrics": {

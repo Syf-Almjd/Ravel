@@ -28,12 +28,12 @@
     <section class="hero">
       <div class="container hero-grid">
         <div class="hero-content">
-          <div class="badge badge-info margin-bottom-sm glow-active">v2.4 Core Active Shield</div>
+          <div v-if="version" class="badge badge-info margin-bottom-sm">Ravel {{ version }}</div>
           <h1 class="gradient-text">Zero-Trust Security Skins for AI Agents</h1>
-          <p>Deploy secure runtime wrappers over local models and commercial APIs. Deflect prompt injections, sandbox tool calls, block memory poisoning, and view real-time latency diagnostics.</p>
+          <p>Put Ravel's checks in front of a local model on Ollama. Prompts with hidden characters, injection phrases, blocklisted requests or a high classifier score are refused before the model is asked; the answer gets a heuristic score; and each stage's time is measured for every request.</p>
           <div class="hero-actions">
             <NuxtLink to="/register" class="btn btn-primary btn-lg">Deploy Security Skin</NuxtLink>
-            <a href="#playground" class="btn btn-secondary btn-lg">Try Interactive Sandbox</a>
+            <a href="#playground" class="btn btn-secondary btn-lg">See the Pipeline Walkthrough</a>
           </div>
         </div>
         
@@ -47,9 +47,9 @@
     <section class="sandbox-section" id="playground">
       <div class="container">
         <div class="section-title-block">
-          <span class="section-tag">Interactive Evaluation</span>
-          <h2 class="section-title">Live Pipeline Sandbox Sandbox</h2>
-          <p class="section-subtitle">Type standard prompts or jailbreak payloads to inspect the selective compute path and deflection latencies in real-time.</p>
+          <span class="section-tag">Illustration</span>
+          <h2 class="section-title">Pipeline Walkthrough</h2>
+          <p class="section-subtitle">An illustration that runs in your browser: no prompt is sent to a server and nothing is measured. Sign in and use Chat to run Ravel's real checks.</p>
         </div>
         <div class="sandbox-wrapper">
           <InteractiveSandbox />
@@ -60,34 +60,13 @@
     <!-- Model Support Showcase -->
     <section class="providers-bar">
       <div class="container">
-        <div class="providers-label">Native Model & API Gateway Integrations</div>
+        <div class="providers-label">Model server</div>
         <div class="providers-grid">
           <div class="provider-card card">
             <svg class="svg-icon" viewBox="0 0 24 24" style="width: 28px; height: 28px; color: var(--brand-primary);"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"></path></svg>
             <div class="provider-info">
               <div class="provider-title font-semibold">Ollama</div>
-              <div class="provider-desc text-muted">Local host gateway</div>
-            </div>
-          </div>
-          <div class="provider-card card">
-            <svg class="svg-icon" viewBox="0 0 24 24" style="width: 28px; height: 28px; color: var(--brand-primary);"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="15" x2="23" y2="15"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="15" x2="4" y2="15"></line></svg>
-            <div class="provider-info">
-              <div class="provider-title font-semibold">OpenAI</div>
-              <div class="provider-desc text-muted">GPT Models API</div>
-            </div>
-          </div>
-          <div class="provider-card card">
-            <svg class="svg-icon" viewBox="0 0 24 24" style="width: 28px; height: 28px; color: var(--brand-primary);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
-            <div class="provider-info">
-              <div class="provider-title font-semibold">Anthropic</div>
-              <div class="provider-desc text-muted">Claude Models API</div>
-            </div>
-          </div>
-          <div class="provider-card card">
-            <svg class="svg-icon" viewBox="0 0 24 24" style="width: 28px; height: 28px; color: var(--brand-primary);"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-            <div class="provider-info">
-              <div class="provider-title font-semibold">Gemini</div>
-              <div class="provider-desc text-muted">Google AI API</div>
+              <div class="provider-desc text-muted">The local model server Ravel is deployed with</div>
             </div>
           </div>
         </div>
@@ -100,77 +79,64 @@
         <div class="section-title-block">
           <span class="section-tag">Zero Trust Processing</span>
           <h2 class="section-title">7-Stage Guardrail Pipeline</h2>
-          <p class="section-subtitle">Every user prompt is validated, routed, augmented, and audited through our low-latency shield.</p>
+          <p class="section-subtitle">Every prompt goes through these stages. Each stage's time is measured for every request and shown in the chat's diagnostics and on the dashboard.</p>
         </div>
 
         <div class="pipeline-wrapper">
           <div class="pipe-node card hover-lift">
             <div class="pipe-details">
               <span class="pipe-indicator checked">✔</span>
-              <span class="pipe-name">1. Unicode Sanitizer</span>
-              <span class="pipe-info">Strips malicious character formatting & HTML injections</span>
+              <span class="pipe-name">1. Sanitizer</span>
+              <span class="pipe-info">Removes invisible characters, reads look-alike letters as English ones, finds injection phrases and checks the size</span>
             </div>
-            <div class="pipe-time">&lt; 0.1ms</div>
           </div>
           <div class="pipe-arrow">↓</div>
-          
           <div class="pipe-node card hover-lift">
             <div class="pipe-details">
               <span class="pipe-indicator checked">✔</span>
-              <span class="pipe-name">2. GUARD-SLM Activation</span>
-              <span class="pipe-info">Fast SVM classifier flags prompt injections & jailbreaks</span>
+              <span class="pipe-name">2. GUARD-SLM</span>
+              <span class="pipe-info">A keyword blocklist, then a TF-IDF and linear SVM classifier on the prompt's text</span>
             </div>
-            <div class="pipe-time">3.5ms</div>
           </div>
           <div class="pipe-arrow">↓</div>
-
           <div class="pipe-node card hover-lift">
             <div class="pipe-details">
               <span class="pipe-indicator checked">✔</span>
-              <span class="pipe-name">3. EASE Intent Router</span>
-              <span class="pipe-info">Routes complex tasks to Chain of Thought (CoT)</span>
+              <span class="pipe-name">3. EASE Router</span>
+              <span class="pipe-info">Scores how complex the prompt looks and adds a Chain-of-Thought instruction when it is</span>
             </div>
-            <div class="pipe-time">0.8ms</div>
           </div>
           <div class="pipe-arrow">↓</div>
-
           <div class="pipe-node card hover-lift">
             <div class="pipe-details">
               <span class="pipe-indicator checked">✔</span>
-              <span class="pipe-name">4. DRAG Knowledge Context</span>
-              <span class="pipe-info">Injects vectorized reference context facts & memories</span>
+              <span class="pipe-name">4. D-RAG</span>
+              <span class="pipe-info">Adds the fact cards whose relevance to the prompt passes a threshold</span>
             </div>
-            <div class="pipe-time">1.2ms</div>
           </div>
           <div class="pipe-arrow">↓</div>
-
           <div class="pipe-node card hover-lift">
             <div class="pipe-details">
               <span class="pipe-indicator checked">✔</span>
-              <span class="pipe-name">5. Contrasted Inference (DoLa)</span>
-              <span class="pipe-info">Early vs late layer decoding suppresses hallucinations</span>
+              <span class="pipe-name">5. SLM Inference</span>
+              <span class="pipe-info">The answer from the local model on Ollama</span>
             </div>
-            <div class="pipe-time">120ms</div>
           </div>
           <div class="pipe-arrow">↓</div>
-
           <div class="pipe-node card hover-lift">
             <div class="pipe-details">
               <span class="pipe-indicator checked">✔</span>
-              <span class="pipe-name">6. RIS Integrity Audit</span>
-              <span class="pipe-info">Validates alignment and filters leakage risks</span>
+              <span class="pipe-name">6. DoLa check</span>
+              <span class="pipe-info">After generation, a heuristic that counts uncertain-looking words (hedges, numbers, long words) and flags the answer when there are too many</span>
             </div>
-            <div class="pipe-time">12ms</div>
           </div>
           <div class="pipe-arrow">↓</div>
-
-          <div class="pipe-node card highlight glow-active">
+          <div class="pipe-node card hover-lift">
             <div class="pipe-details">
-              <span class="pipe-indicator active">✔</span>
-              <span class="pipe-name">7. Secure Output Dispatch</span>
-              <span class="pipe-info">Clean response forwarded to agent consumer</span>
+              <span class="pipe-indicator checked">✔</span>
+              <span class="pipe-name">7. RIS score</span>
+              <span class="pipe-info">A weighted heuristic score of the answer: the guard's verdict, word overlap with the fact cards, the DoLa check and the length</span>
             </div>
-            <div class="pipe-time">Done</div>
           </div>
         </div>
       </div>
@@ -216,7 +182,7 @@
           </div>
         </div>
         <div class="text-center margin-top-md">
-          <NuxtLink to="/register" class="btn btn-secondary">Create Account to See All 30+ Personas</NuxtLink>
+          <NuxtLink to="/register" class="btn btn-secondary">Create an Account to See All 30 Personas</NuxtLink>
         </div>
       </div>
     </section>
@@ -225,7 +191,7 @@
     <section class="cta-section">
       <div class="container">
         <h2>Upgrade Your Agent Security Standard</h2>
-        <p>Deploy Ravel on top of your local models. Stop jailbreaks, prevent memory poisoning, and audit LLM traffic in real-time.</p>
+        <p>Deploy Ravel in front of your local model. Prompts its checks refuse never reach the model, and every refusal is logged for the admin.</p>
         <NuxtLink to="/register" class="btn btn-primary btn-lg glow-active">Get Started Free</NuxtLink>
       </div>
     </section>
@@ -237,7 +203,7 @@
         <div class="footer-links">
           <NuxtLink to="/docs">Documentation</NuxtLink>
           <NuxtLink to="/docs">API Reference</NuxtLink>
-          <a href="https://github.com" target="_blank">GitHub</a>
+          <a href="https://github.com/Syf-Almjd/Ravel" target="_blank" rel="noopener">GitHub</a>
         </div>
       </div>
     </footer>
@@ -245,8 +211,21 @@
 </template>
 
 <script setup>
+import { ref, onMounted } from 'vue'
+
 definePageMeta({
   layout: 'empty'
+})
+
+// The version the server reports; none is shown until it has answered
+const config = useRuntimeConfig()
+const version = ref('')
+onMounted(async () => {
+  try {
+    version.value = (await $fetch(`${config.public.apiBase}/api/health`)).version || ''
+  } catch {
+    version.value = ''
+  }
 })
 </script>
 
@@ -479,12 +458,6 @@ definePageMeta({
   font-size: 12px;
   color: var(--text-muted);
   margin-left: 12px;
-}
-
-.pipe-time {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 13px;
-  color: var(--text-secondary);
 }
 
 .pipe-arrow {

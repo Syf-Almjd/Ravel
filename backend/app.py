@@ -438,6 +438,7 @@ async def process_query(
     total_latency_ms = res["pipeline_trace"]["total_latency_ms"]
 
     metrics = {
+        "sanitizer_ms": round(stage_lats.get("sanitizer", 0.0), 2),
         "guard_slm_ms": round(guard_slm_ms, 2),
         "ease_ms": round(ease_ms, 2),
         "drag_ms": round(drag_ms, 2),
@@ -479,6 +480,7 @@ async def process_query_raw(
     res = ctx.to_response()
 
     metrics = {
+        "sanitizer_ms": 0.0,
         "guard_slm_ms": 0.0,
         "ease_ms": 0.0,
         "drag_ms": 0.0,
@@ -705,6 +707,7 @@ async def process_chat(
     total_latency_ms = res["pipeline_trace"]["total_latency_ms"]
 
     metrics = {
+        "sanitizer_ms": round(stage_lats.get("sanitizer", 0.0), 2),
         "guard_slm_ms": round(guard_slm_ms, 2),
         "ease_ms": round(ease_ms, 2),
         "drag_ms": round(drag_ms, 2),
@@ -1073,7 +1076,7 @@ async def model_server_reachable() -> bool:
 async def health_check():
     """Health check endpoint, open to everyone. Asks the configured model server, and no other address.
     It uses no database connection, so it answers while every connection is in use. GET /api/models names the models."""
-    return {"status": "healthy", "ollama_connected": await model_server_reachable()}
+    return {"status": "healthy", "version": app.version, "ollama_connected": await model_server_reachable()}
 
 
 @app.get("/api/telemetry")
