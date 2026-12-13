@@ -165,3 +165,11 @@ def test_the_image_takes_none_of_the_files_the_server_writes():
         ignored = f.read().split()
     for name in (".secret_key", "security_policy.yaml", "*.db", "chroma_db"):
         assert f"backend/data/{name}" in ignored, name
+
+
+def test_ci_jobs_can_only_read_the_repository():
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+        workflow = yaml.safe_load(f)
+    assert workflow["permissions"] == {"contents": "read"}
+    assert all("permissions" not in job for job in workflow["jobs"].values())
+
