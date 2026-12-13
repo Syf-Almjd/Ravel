@@ -17,7 +17,7 @@ export const useAuth = () => {
   const isAuthenticated = computed(() => !!token.value)
   const isAdmin = computed(() => currentUser.value?.role === 'admin')
 
-  const authHeaders = () => {
+  const authHeaders = (): Record<string, string> => {
     return token.value ? { 'Authorization': `Bearer ${token.value}` } : {}
   }
 
