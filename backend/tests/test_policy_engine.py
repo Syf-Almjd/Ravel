@@ -165,14 +165,19 @@ def test_the_default_policy_holds_only_settings_the_server_applies(policy_file):
     assert (config.GUARD_CONFIDENCE_THRESHOLD, config.RAG_TOP_K) == (0.5, 3)
 
 
-def test_a_policy_file_with_settings_the_server_does_not_apply_still_has_the_others_applied_at_startup(
+def test_a_policy_file_saved_by_an_earlier_version_loses_the_settings_not_applied_and_keeps_the_rest_at_startup(
     policy_file, caplog
 ):
     policy_file.parent.mkdir()
     policy_file.write_text(OLD_DEFAULT)
     policy_engine.init_policy()
     assert config.GUARD_CONFIDENCE_THRESHOLD == 0.55
-    assert f"Ravel does not apply these settings: {NOT_APPLIED}" in caplog.text
+    assert f"Removed from the security policy, as Ravel does not apply them: {NOT_APPLIED}" in caplog.text
+    import yaml
+
+    assert yaml.safe_load(policy_file.read_text()) == {"version": "2.0.0", "guard_slm": {"threat_threshold": 0.55}}
+    policy_engine.save_policy_yaml(policy_engine.load_policy_yaml())  # saved again unchanged, it is accepted
+    assert config.GUARD_CONFIDENCE_THRESHOLD == 0.55
 
 
 def test_an_admin_is_told_which_settings_are_not_applied(client, admin_user, policy_file):
