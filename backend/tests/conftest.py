@@ -2,6 +2,7 @@
 Pytest configuration and shared fixtures for Ravel LLM Security.
 """
 
+import asyncio
 import os
 import sys
 
@@ -10,10 +11,11 @@ BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
+import bcrypt
 import pytest
 from app import app
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -50,6 +52,39 @@ def fresh_rate_limit():
 
 
 @pytest.fixture(autouse=True)
+def nothing_blocking_on_the_event_loop(monkeypatch):
+    """Fails a test in which a database query or a bcrypt hash ran on the event loop. Route handlers and their
+    dependencies do that work in worker threads, so that the server keeps answering while it is done."""
+    seen = []
+
+    def check(what):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return  # A worker thread, or a test's own code: no event loop runs here
+        seen.append(what)
+
+    def on_query(connection, cursor, statement, *args):
+        check(statement)
+
+    engines = (engine, database.engine)
+    for each in engines:
+        event.listen(each, "before_cursor_execute", on_query)
+    for name in ("checkpw", "hashpw"):
+        real = getattr(bcrypt, name)
+
+        def watched(*args, _real=real, _name=name):
+            check(f"bcrypt.{_name}")
+            return _real(*args)
+
+        monkeypatch.setattr(bcrypt, name, watched)
+    yield
+    for each in engines:
+        event.remove(each, "before_cursor_execute", on_query)
+    assert not seen, f"done on the event loop: {seen[:3]}"
+
+
+@pytest.fixture(autouse=True)
 def fresh_health_check():
     """Each test starts with the model server's status not yet asked."""
     sys.modules["app"]._health.update(checked=float("-inf"), ok=False)
@@ -69,9 +104,20 @@ def db_session():
     connection.close()
 
 
+class KeptSession:
+    """The test's session, left open when the code that uses it closes it."""
+
+    def __init__(self, session):
+        self.session = session
+
+    def __getattr__(self, name):
+        return (lambda: None) if name == "close" else getattr(self.session, name)
+
+
 @pytest.fixture
-def client(db_session):
-    """FastAPI TestClient with overridden get_db dependency."""
+def client(db_session, monkeypatch):
+    """FastAPI TestClient whose requests use the test's database session: through get_db, and, once the server has
+    started, through database.in_session."""
     def override_get_db():
         try:
             yield db_session
@@ -80,6 +126,7 @@ def client(db_session):
 
     app.dependency_overrides[get_db] = override_get_db
     with TestClient(app) as test_client:
+        monkeypatch.setattr(database, "SessionLocal", lambda: KeptSession(db_session))
         yield test_client
     app.dependency_overrides.clear()
 

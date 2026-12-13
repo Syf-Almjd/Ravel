@@ -43,4 +43,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD curl -f http://localhost:8000/api/health || exit 1
 
 WORKDIR /app/backend
-CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+# At most 500 connections at once (uvicorn answers 503 past it); an idle connection is closed after 5 seconds
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--limit-concurrency", "500", "--timeout-keep-alive", "5"]

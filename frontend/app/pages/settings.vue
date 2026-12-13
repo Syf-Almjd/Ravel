@@ -194,7 +194,7 @@ import { ref, reactive, onMounted } from 'vue'
 
 const config = useRuntimeConfig()
 const { authHeaders, isAdmin } = useAuth()
-const { settings, updateSettings, models, fetchModels, chosenModel, apiKeys, fetchApiKeys, createApiKey, revokeApiKey, showAlert, showConfirm } = useStore()
+const { settings, updateSettings, models, fetchModels, checkModelServer, chosenModel, apiKeys, fetchApiKeys, createApiKey, revokeApiKey, showAlert, showConfirm } = useStore()
 
 const activeTab = ref('system')
 
@@ -255,12 +255,10 @@ const testOllamaConnection = async () => {
   isTestingOllama.value = true
   ollamaStatusMsg.value = ''
   try {
-    const data = await $fetch(`${config.public.apiBase}/api/health`, {
-      headers: authHeaders()
-    })
-    ollamaStatusSuccess.value = data.ollama_connected === true
-    ollamaStatusMsg.value = data.ollama_connected === true
-      ? `✔ The server is connected to Ollama. Its default model: ${data.model || 'unknown'}`
+    const { connected, defaultModel } = await checkModelServer()
+    ollamaStatusSuccess.value = connected
+    ollamaStatusMsg.value = connected
+      ? `✔ The server is connected to Ollama. Its default model: ${defaultModel}`
       : '⚠️ The server could not reach Ollama.'
   } catch (err) {
     ollamaStatusSuccess.value = false

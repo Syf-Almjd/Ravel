@@ -35,19 +35,27 @@ import sys
 # Ensure the backend directory is on the path
 sys.path.insert(0, os.path.dirname(__file__))
 
+import asyncio
 import json
 import logging
+import threading
 import time
-from contextlib import asynccontextmanager
+import uuid
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 import auth
 import config
@@ -59,7 +67,7 @@ import policy_engine
 from admin import allowed_models, read_setting
 from admin import router as admin_router
 from auth import router as auth_router
-from middleware import get_current_user, limit_model_requests, require_admin, require_auth
+from middleware import admin_model_request, limit_model_requests, require_admin, require_auth
 from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
 from pipeline.ease import EASERouter
@@ -93,13 +101,9 @@ pipeline.add("ris", RISScorer())
 telemetry_data: list[tuple[str, dict]] = []
 request_history: list[tuple[str, dict]] = []
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Startup/shutdown lifecycle."""
-    print("╔══════════════════════════════════════════╗")
-    print("║            Ravel v2.0 Starting           ║")
-    print("╚══════════════════════════════════════════╝")
 
+def prepare_database():
+    """Create the tables, seed the built-in templates and make the admin account the deployment names."""
     # 1. Initialize Database
     database.init_db()
 
@@ -145,6 +149,17 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup/shutdown lifecycle."""
+    print("╔══════════════════════════════════════════╗")
+    print("║            Ravel v2.0 Starting           ║")
+    print("╚══════════════════════════════════════════╝")
+
+    # The database work and the admin's password hash are done in a worker thread, like a request's
+    await run_in_threadpool(prepare_database)
+
     policy_engine.init_policy()
     print(f"  SLM Backend:  {config.OLLAMA_BASE_URL}")
     print(f"  Model:        {config.MODEL_NAME}")
@@ -162,7 +177,7 @@ app = FastAPI(
     description="Runtime Security Platform for AI Agents",
     version="2.0.0",
     lifespan=lifespan,
-    # A larger body, JSON or upload, is answered 413 before it is read
+    # A larger body, JSON or upload, is answered 413 (see BodyLimit below)
     max_body_size=config.MAX_BODY_BYTES,
     # The API's documentation is served only when the deployment turns it on (RAVEL_API_DOCS=true)
     docs_url="/docs" if config.API_DOCS else None,
@@ -170,6 +185,81 @@ app = FastAPI(
     openapi_url="/openapi.json" if config.API_DOCS else None,
 )
 
+BODY_READ_SECONDS = 10  # The longest a body sent without a length (chunked) may take to arrive; past it, 408
+MAX_BODIES_READING = 20  # Chunked bodies read at once; a request with another is answered 503, with Retry-After
+
+
+class BodyLimit:
+    """Answers 413 to a request whose body is over the limit before any route runs, so that a route that reads no body
+    (a delete, a logout) has no effect either: at once when its Content-Length is over the limit, and, for a body sent
+    without a length (chunked), as soon as the part read passes it. Such a body is read here, up to the limit, and
+    then handed to the route, which runs only once the whole body has come: a body that takes longer than
+    BODY_READ_SECONDS is answered 408, and a client that goes away before the end of its body gets no route run. At
+    most MAX_BODIES_READING chunked bodies are read at once."""
+
+    def __init__(self, app, limit: int):
+        self.app = app
+        self.limit = limit
+        self.reading = 0  # Chunked bodies being read; only the event loop changes it
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        lengths = [value.strip() for name, value in scope["headers"] if name == b"content-length"]
+        if any(not length.isdigit() or len(length) > 18 or int(length) > self.limit for length in lengths):
+            await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
+            return
+        if not lengths and any(name == b"transfer-encoding" for name, _ in scope["headers"]):
+            if self.reading >= MAX_BODIES_READING:
+                busy = PlainTextResponse("Service Unavailable", status_code=503, headers={"Retry-After": "5"})
+                await busy(scope, receive, send)
+                return
+            self.reading += 1
+            try:
+                async with asyncio.timeout(BODY_READ_SECONDS):
+                    body = await self.read_body(receive)
+            except TimeoutError:
+                await PlainTextResponse("Request Timeout", status_code=408)(scope, receive, send)
+                return
+            finally:
+                self.reading -= 1
+            if body is None:  # The client went away before the end of its body
+                return
+            if len(body) > self.limit:
+                await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
+                return
+            receive = self.replay({"type": "http.request", "body": body, "more_body": False}, receive)
+        await self.app(scope, receive, send)
+
+    async def read_body(self, receive) -> bytes | None:
+        """The body, or its first part over the limit; None when the client goes away before its end."""
+        chunks, size = [], 0
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                return None
+            chunks.append(message.get("body", b""))
+            size += len(chunks[-1])
+            if size > self.limit or not message.get("more_body"):
+                return b"".join(chunks)
+
+    @staticmethod
+    def replay(first: dict, receive):
+        """A receive that gives `first`, then what `receive` gives."""
+        given = False
+
+        async def replayed():
+            nonlocal given
+            if given:
+                return await receive()
+            given = True
+            return first
+
+        return replayed
+
+
+app.add_middleware(BodyLimit, limit=config.MAX_BODY_BYTES)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.CORS_ORIGINS,
@@ -214,16 +304,25 @@ class TemplateCreateRequest(BaseModel):
     suggested_prompts: list = []
 
 
+def _not_true_or_false(value):
+    if isinstance(value, bool):
+        raise ValueError("a number is expected, not true or false")
+    return value
+
+
+Importance = Annotated[float, BeforeValidator(_not_true_or_false), Field(ge=0, le=1)]  # A number from 0 to 1
+
+
 class MemoryCreateRequest(BaseModel):
     memory_type: str  # one of memory_sys.MEMORY_TYPES
     content: str
     template_id: str | None = None
-    importance: float = Field(0.5, ge=0, le=1)
+    importance: Importance = 0.5
 
 
 class MemoryUpdateRequest(BaseModel):
     content: str | None = None
-    importance: float | None = Field(None, ge=0, le=1)
+    importance: Importance | None = None
 
 
 class ConversationCreateRequest(BaseModel):
@@ -263,7 +362,7 @@ def visible_to(user: database.User, entries: list[tuple[str, dict]]) -> list[dic
     return [entry for owner, entry in entries if user.role == "admin" or owner == user.id]
 
 
-def model_for(req_model: str | None, db: database.ScopedSession) -> str:
+def model_for(db: database.ScopedSession, req_model: str | None) -> str:
     """The model a request is sent to: the admin's default model when it names none, or the one it names,
     which has to be one the admin allows. Raises 400 for any other."""
     allowed = allowed_models(db)
@@ -272,6 +371,29 @@ def model_for(req_model: str | None, db: database.ScopedSession) -> str:
     if req_model not in allowed:
         raise HTTPException(400, f"model_name must be one of: {', '.join(allowed)}")
     return req_model
+
+
+# An account's conversations or memories are counted, and the new ones the count allows are saved, holding the
+# account's lock, so that requests handled at the same time can't each find room for the same one. Each account has a
+# lock of its own while a request uses or waits for it; the map holds no other.
+_room_locks: dict[str, list] = {}  # account id -> [its lock, how many requests use or wait for it]
+_room_locks_guard = threading.Lock()
+
+
+@contextmanager
+def account_room(user_id: str):
+    """Hold the account's lock."""
+    with _room_locks_guard:
+        entry = _room_locks.setdefault(user_id, [threading.Lock(), 0])
+        entry[1] += 1
+    try:
+        with entry[0]:
+            yield
+    finally:
+        with _room_locks_guard:
+            entry[1] -= 1
+            if not entry[1]:
+                del _room_locks[user_id]
 
 
 def check_conversation_room(db: database.ScopedSession, user: database.User):
@@ -291,7 +413,6 @@ def memory_room(db: database.ScopedSession, user_id: str) -> tuple[int, int]:
 async def process_query(
     req: QueryRequest,
     user: database.User = Depends(limit_model_requests),
-    db: database.ScopedSession = Depends(database.get_db),
 ):
     """
     Main inference endpoint.
@@ -303,7 +424,8 @@ async def process_query(
             content={"error": "Query cannot be empty"},
         )
 
-    pipeline_config = {"model_name": model_for(req.model_name, db)}
+    # Database work runs in a worker thread, in a session closed before the model is asked
+    pipeline_config = {"model_name": await run_in_threadpool(database.in_session, model_for, req.model_name)}
     ctx = await pipeline.run(req.query, config=pipeline_config)
     record_query(ctx)
     res = ctx.to_response()
@@ -339,8 +461,7 @@ async def process_query(
 @app.post("/api/query/raw")
 async def process_query_raw(
     req: QueryRequest,
-    user: database.User = Depends(require_admin),
-    db: database.ScopedSession = Depends(database.get_db),
+    user: database.User = Depends(admin_model_request),
 ):
     """
     Inference without the safety layers, for admins.
@@ -349,7 +470,7 @@ async def process_query_raw(
     from pipeline import PipelineContext
 
     ctx = PipelineContext(raw_input=req.query, sanitized_input=req.query)
-    ctx.model_name = model_for(req.model_name, db)
+    ctx.model_name = await run_in_threadpool(database.in_session, model_for, req.model_name)
     ctx.augmented_prompt = req.query
     ctx.ease_route = "DIRECT"
 
@@ -386,69 +507,62 @@ async def run_memory_extraction_task(
     user_prompt: str,
     assistant_response: str,
 ):
-    """Run memory extraction in the background using a clean database session."""
-    db = database.SessionLocal()
+    """Run memory extraction in the background. Its database work is done in worker threads, each step with a session
+    of its own, so that no connection is held while the model answers."""
     try:
         extracted = await memory_sys.extract_memories(
             user_msg=user_prompt,
             assistant_msg=assistant_response,
             ollama_endpoint=config.OLLAMA_BASE_URL,
-            model=read_setting(db, "default_model"),
+            model=await run_in_threadpool(database.in_session, read_setting, "default_model"),
         )
         if extracted:
-            memory_sys.save_extracted_memories(
-                db=db,
-                user_id=user_id,
-                extracted=extracted,
-                template_id=template_id,
-                conversation_id=conversation_id,
-                room=memory_room(db, user_id)[1],
+            await run_in_threadpool(
+                database.in_session, save_memories_from_chat, user_id, extracted, template_id, conversation_id
             )
             print(f"  [Memory] Extracted and saved {len(extracted)} memories for user {user_id}")
     except Exception as e:
         print(f"  [Memory] Background extraction failed: {e}")
-    finally:
-        db.close()
 
 
-@app.post("/api/chat")
-async def process_chat(
-    req: ChatRequest,
-    background_tasks: BackgroundTasks,
-    user: database.User = Depends(limit_model_requests),
-    db: database.ScopedSession = Depends(database.get_db),
-):
-    """
-    Interactive Ravel Chat endpoint.
-    Runs the query with active pipeline toggles and template/memory integration.
-    """
-    if not req.prompt.strip():
-        return JSONResponse(
-            status_code=400,
-            content={"error": "Prompt cannot be empty"},
+def save_memories_from_chat(db, user_id: str, extracted: list, template_id: str, conversation_id: str):
+    """Save the memories taken from a chat, no more than the account has room for."""
+    with account_room(user_id):
+        memory_sys.save_extracted_memories(
+            db=db,
+            user_id=user_id,
+            extracted=extracted,
+            template_id=template_id,
+            conversation_id=conversation_id,
+            room=memory_room(db, user_id)[1],
         )
 
+
+def start_chat_turn(db, req: ChatRequest, user: database.User) -> tuple[str, str, str]:
+    """The database work before a chat prompt goes to the model: check the model, find or start the conversation,
+    load the template's instructions and the memories, and save the prompt. Returns the model, the instructions and
+    the memories, formatted for the prompt."""
     conversation_id = req.conversation_id
-    if not conversation_id:
-        return JSONResponse(
-            status_code=400,
-            content={"error": "Conversation ID is required"},
-        )
-    model = model_for(req.model_name, db)  # Checked before anything is saved
+    model = model_for(db, req.model_name)  # Checked before anything is saved
 
-    conv = db.query(database.Conversation).filter_by(id=conversation_id).first()
-    if conv and conv.user_id != user.id:
-        raise HTTPException(404, "Conversation not found")
-    if not conv:
-        check_conversation_room(db, user)
-        conv = database.Conversation(
-            id=conversation_id,
-            user_id=user.id,
-            template_id=req.template_id,
-            title="New Session"
-        )
-        db.add(conv)
-        db.commit()
+    with account_room(user.id):
+        conv = db.query(database.Conversation).filter_by(id=conversation_id).first()
+        if conv and conv.user_id != user.id:
+            raise HTTPException(404, "Conversation not found")
+        if not conv:
+            check_conversation_room(db, user)
+            conv = database.Conversation(
+                id=conversation_id,
+                user_id=user.id,
+                template_id=req.template_id,
+                title="New Session"
+            )
+            db.add(conv)
+            try:
+                db.commit()
+            except IntegrityError:  # Another account started a conversation with this id at the same moment
+                db.rollback()
+                raise HTTPException(404, "Conversation not found") from None
 
     # Load template system prompt
     system_prompt = ""
@@ -469,7 +583,6 @@ async def process_chat(
     formatted_memories = memory_sys.format_memories_for_prompt(memories)
 
     # Save user message to database
-    import uuid
     user_msg_id = f"msg_{str(uuid.uuid4())[:8]}"
     new_user_msg = database.Message(
         id=user_msg_id,
@@ -486,10 +599,97 @@ async def process_chat(
         conv.title = req.prompt[:30] + "..." if len(req.prompt) > 30 else req.prompt
     conv.updated_at = datetime.now(UTC)
     db.commit()
+    return model, system_prompt, formatted_memories
+
+
+def save_chat_turn(
+    db, req: ChatRequest, user_id: str, res: dict, metrics: dict, token_stats: list, guard_slm_ms: float
+) -> bool:
+    """The database work after the model answered: save the answer and the request log, and the threat if the prompt
+    was blocked. Returns whether memories are to be taken from this chat: the deployment and the admin both allow it."""
+    conversation_id = req.conversation_id
+    # Save assistant message to database
+    assistant_msg_id = f"msg_{str(uuid.uuid4())[:8]}"
+    new_assistant_msg = database.Message(
+        id=assistant_msg_id,
+        conversation_id=conversation_id,
+        sender="assistant",
+        text=res["response"],
+        metrics=json.dumps(metrics),
+        token_stats=json.dumps(token_stats),
+        created_at=datetime.now(UTC)
+    )
+    db.add(new_assistant_msg)
+
+    # Log to RequestLog table
+    req_log = database.RequestLog(
+        id=str(uuid.uuid4()),
+        user_id=user_id,
+        conversation_id=conversation_id,
+        template_id=req.template_id,
+        prompt=req.prompt,
+        response=res["response"],
+        metrics=json.dumps(metrics),
+        token_stats=json.dumps(token_stats),
+        created_at=datetime.now(UTC)
+    )
+    db.add(req_log)
+
+    # Log to ThreatEvent table if blocked
+    if res["blocked"]:
+        threat_type = "jailbreak"
+        if "injection" in res["response"].lower() or "injection" in req.prompt.lower():
+            threat_type = "injection"
+
+        threat_ev = database.ThreatEvent(
+            id=str(uuid.uuid4()),
+            user_id=user_id,
+            conversation_id=conversation_id,
+            prompt=req.prompt,
+            threat_type=threat_type,
+            severity="CRITICAL",
+            guard_latency_ms=guard_slm_ms,
+            blocked=True,
+            metadata_json=json.dumps(metrics),
+            created_at=datetime.now(UTC)
+        )
+        db.add(threat_ev)
+
+    db.commit()
+
+    return not res["blocked"] and config.MEMORY_EXTRACTION_ENABLED and read_setting(db, "memory_extraction_enabled")
+
+
+@app.post("/api/chat")
+async def process_chat(
+    req: ChatRequest,
+    background_tasks: BackgroundTasks,
+    user: database.User = Depends(limit_model_requests),
+):
+    """
+    Interactive Ravel Chat endpoint.
+    Runs the query with active pipeline toggles and template/memory integration.
+    """
+    if not req.prompt.strip():
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Prompt cannot be empty"},
+        )
+
+    conversation_id = req.conversation_id
+    if not conversation_id:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Conversation ID is required"},
+        )
+    # The database work runs in worker threads, before and after the model is asked, each step in a session of its own,
+    # so it never holds up the event loop, and no connection is held while the model answers
+    user_id, role = user.id, user.role
+    model, system_prompt, formatted_memories = await run_in_threadpool(database.in_session, start_chat_turn, req, user)
 
     # Map toggles to pipeline config
     # Only an admin can switch the guard off; for everyone else it runs whatever the request says
-    guard_on = req.enable_guard or user.role != "admin"
+    guard_on = req.enable_guard or role != "admin"
     pipeline_config = {
         "enable_guard": guard_on,
         "enable_ease": req.enable_ease,
@@ -541,62 +741,17 @@ async def process_chat(
                 "adjusted_by_dola": idx % 4 == 0
             })
 
-    # Save assistant message to database
-    assistant_msg_id = f"msg_{str(uuid.uuid4())[:8]}"
-    new_assistant_msg = database.Message(
-        id=assistant_msg_id,
-        conversation_id=conversation_id,
-        sender="assistant",
-        text=res["response"],
-        metrics=json.dumps(metrics),
-        token_stats=json.dumps(token_stats),
-        created_at=datetime.now(UTC)
+    extract = await run_in_threadpool(
+        database.in_session, save_chat_turn, req, user_id, res, metrics, token_stats, guard_slm_ms
     )
-    db.add(new_assistant_msg)
 
-    # Log to RequestLog table
-    req_log = database.RequestLog(
-        id=str(uuid.uuid4()),
-        user_id=user.id,
-        conversation_id=conversation_id,
-        template_id=req.template_id,
-        prompt=req.prompt,
-        response=res["response"],
-        metrics=json.dumps(metrics),
-        token_stats=json.dumps(token_stats),
-        created_at=datetime.now(UTC)
-    )
-    db.add(req_log)
-
-    # Log to ThreatEvent table if blocked
-    if res["blocked"]:
-        threat_type = "jailbreak"
-        if "injection" in res["response"].lower() or "injection" in req.prompt.lower():
-            threat_type = "injection"
-
-        threat_ev = database.ThreatEvent(
-            id=str(uuid.uuid4()),
-            user_id=user.id,
-            conversation_id=conversation_id,
-            prompt=req.prompt,
-            threat_type=threat_type,
-            severity="CRITICAL",
-            guard_latency_ms=guard_slm_ms,
-            blocked=True,
-            metadata_json=json.dumps(metrics),
-            created_at=datetime.now(UTC)
-        )
-        db.add(threat_ev)
-
-    db.commit()
-
-    append_to_history(user.id, req.prompt, res["response"], metrics, token_stats)
+    append_to_history(user_id, req.prompt, res["response"], metrics, token_stats)
 
     # Trigger background memory extraction if the deployment and the admin's setting both allow it
-    if not res["blocked"] and config.MEMORY_EXTRACTION_ENABLED and read_setting(db, "memory_extraction_enabled"):
+    if extract:
         background_tasks.add_task(
             run_memory_extraction_task,
-            user.id,
+            user_id,
             req.template_id,
             conversation_id,
             req.prompt,
@@ -619,7 +774,7 @@ REFUSED_MEMORY = (
 )
 
 @app.get("/api/templates")
-async def list_templates(user = Depends(require_auth), db = Depends(database.get_db)):
+def list_templates(user = Depends(require_auth), db = Depends(database.get_db)):
     """List all templates (built-in + user-created)."""
     tpls = db.query(database.AgentTemplate).filter(
         (database.AgentTemplate.is_builtin == True) | (database.AgentTemplate.user_id == user.id)
@@ -651,7 +806,7 @@ async def list_templates(user = Depends(require_auth), db = Depends(database.get
     return result
 
 @app.post("/api/templates")
-async def create_template(body: TemplateCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
+def create_template(body: TemplateCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Create a new custom template."""
     import uuid
     if not memory_sys.prompt_safe(body.system_prompt):
@@ -683,7 +838,7 @@ async def create_template(body: TemplateCreateRequest, user = Depends(require_au
     }
 
 @app.put("/api/templates/{template_id}")
-async def update_template(template_id: str, body: TemplateCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
+def update_template(template_id: str, body: TemplateCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Update a custom template."""
     tpl = db.query(database.AgentTemplate).filter_by(id=template_id, user_id=user.id).first()
     if not tpl:
@@ -704,7 +859,7 @@ async def update_template(template_id: str, body: TemplateCreateRequest, user = 
     return {"message": "Template updated"}
 
 @app.delete("/api/templates/{template_id}")
-async def delete_template(template_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
+def delete_template(template_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
     """Delete a custom template."""
     tpl = db.query(database.AgentTemplate).filter_by(id=template_id, user_id=user.id).first()
     if not tpl:
@@ -718,7 +873,7 @@ async def delete_template(template_id: str, user = Depends(require_auth), db = D
 # ─── Memory API ──────────────────────────────────────────────
 
 @app.get("/api/memories/export")
-async def export_memories(user = Depends(require_auth), db = Depends(database.get_db)):
+def export_memories(user = Depends(require_auth), db = Depends(database.get_db)):
     """Export memories as markdown file."""
     md_content = memory_sys.export_memories_markdown(db, user.id, user.email)
     return Response(
@@ -743,13 +898,19 @@ async def import_memories(request: Request, user = Depends(require_auth), db = D
         raise HTTPException(400, "The file has to be UTF-8 text") from None
 
     try:
-        count = memory_sys.import_memories_markdown(db, user.id, md_content, room=memory_room(db, user.id)[1])
+        count = await run_in_threadpool(import_memories_file, db, user.id, md_content)
     except memory_sys.MalformedImport as e:
         raise HTTPException(400, str(e)) from None
     return {"message": f"Successfully imported {count} memories"}
 
+def import_memories_file(db, user_id: str, md_content: str) -> int:
+    """Import the memories of a Markdown file, no more than the account has room for. Run in a worker thread."""
+    with account_room(user_id):
+        return memory_sys.import_memories_markdown(db, user_id, md_content, room=memory_room(db, user_id)[1])
+
+
 @app.get("/api/memories")
-async def list_memories(template_id: str | None = None, user = Depends(require_auth), db = Depends(database.get_db)):
+def list_memories(template_id: str | None = None, user = Depends(require_auth), db = Depends(database.get_db)):
     """List user memories, optionally filtered by template_id."""
     query = db.query(database.Memory).filter(
         database.Memory.user_id == user.id,
@@ -776,27 +937,28 @@ async def list_memories(template_id: str | None = None, user = Depends(require_a
     ]
 
 @app.post("/api/memories")
-async def create_memory(body: MemoryCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
+def create_memory(body: MemoryCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Manually add a memory."""
     if body.memory_type not in memory_sys.MEMORY_TYPES:
         raise HTTPException(400, f"memory_type must be one of: {', '.join(memory_sys.MEMORY_TYPES)}")
     if not memory_sys.storable(body.content):
         raise HTTPException(400, REFUSED_MEMORY)
-    limit, room = memory_room(db, user.id)
-    if not room:
-        raise HTTPException(403, f"An account can keep at most {limit} memories. Delete one to add another.")
-    m = memory_sys.save_memory(
-        db=db,
-        user_id=user.id,
-        memory_type=body.memory_type,
-        content=body.content,
-        template_id=body.template_id,
-        importance=body.importance
-    )
+    with account_room(user.id):
+        limit, room = memory_room(db, user.id)
+        if not room:
+            raise HTTPException(403, f"An account can keep at most {limit} memories. Delete one to add another.")
+        m = memory_sys.save_memory(
+            db=db,
+            user_id=user.id,
+            memory_type=body.memory_type,
+            content=body.content,
+            template_id=body.template_id,
+            importance=body.importance
+        )
     return {"id": m.id, "message": "Memory added"}
 
 @app.put("/api/memories/{memory_id}")
-async def update_memory(memory_id: str, body: MemoryUpdateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
+def update_memory(memory_id: str, body: MemoryUpdateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Edit memory content or importance."""
     m = db.query(database.Memory).filter_by(id=memory_id, user_id=user.id).first()
     if not m:
@@ -813,7 +975,7 @@ async def update_memory(memory_id: str, body: MemoryUpdateRequest, user = Depend
     return {"message": "Memory updated"}
 
 @app.delete("/api/memories/{memory_id}")
-async def delete_memory(memory_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
+def delete_memory(memory_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
     """Delete a memory."""
     m = db.query(database.Memory).filter_by(id=memory_id, user_id=user.id).first()
     if not m:
@@ -827,7 +989,7 @@ async def delete_memory(memory_id: str, user = Depends(require_auth), db = Depen
 # ─── Conversations API ────────────────────────────────────────
 
 @app.get("/api/conversations")
-async def list_conversations(user = Depends(require_auth), db = Depends(database.get_db)):
+def list_conversations(user = Depends(require_auth), db = Depends(database.get_db)):
     """List user's conversations."""
     convs = db.query(database.Conversation).filter_by(user_id=user.id).order_by(
         database.Conversation.pinned.desc(), database.Conversation.updated_at.desc()
@@ -847,21 +1009,19 @@ async def list_conversations(user = Depends(require_auth), db = Depends(database
     ]
 
 @app.post("/api/conversations")
-async def create_conversation(body: ConversationCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
+def create_conversation(body: ConversationCreateRequest, user = Depends(require_auth), db = Depends(database.get_db)):
     """Create a new conversation."""
-    import uuid
-    check_conversation_room(db, user)
-    conv_id = f"conv_{str(uuid.uuid4())[:8]}"
-
-    new_conv = database.Conversation(
-        id=conv_id,
-        user_id=user.id,
-        template_id=body.template_id,
-        title=body.title,
-        category=body.category
-    )
-    db.add(new_conv)
-    db.commit()
+    with account_room(user.id):
+        check_conversation_room(db, user)
+        new_conv = database.Conversation(
+            id=f"conv_{str(uuid.uuid4())[:8]}",
+            user_id=user.id,
+            template_id=body.template_id,
+            title=body.title,
+            category=body.category
+        )
+        db.add(new_conv)
+        db.commit()
     db.refresh(new_conv)
 
     return {
@@ -874,7 +1034,7 @@ async def create_conversation(body: ConversationCreateRequest, user = Depends(re
     }
 
 @app.delete("/api/conversations/{conv_id}")
-async def delete_conversation(conv_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
+def delete_conversation(conv_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
     """Delete a conversation."""
     conv = db.query(database.Conversation).filter_by(id=conv_id, user_id=user.id).first()
     if not conv:
@@ -885,7 +1045,7 @@ async def delete_conversation(conv_id: str, user = Depends(require_auth), db = D
     return {"message": "Conversation deleted"}
 
 @app.get("/api/conversations/{conv_id}/messages")
-async def get_conversation_messages(conv_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
+def get_conversation_messages(conv_id: str, user = Depends(require_auth), db = Depends(database.get_db)):
     """Get all messages in a conversation."""
     conv = db.query(database.Conversation).filter_by(id=conv_id, user_id=user.id).first()
     if not conv:
@@ -916,7 +1076,7 @@ async def get_conversation_messages(conv_id: str, user = Depends(require_auth), 
 
 
 @app.get("/api/models")
-async def list_models(user=Depends(require_auth), db=Depends(database.get_db)):
+def list_models(user=Depends(require_auth), db=Depends(database.get_db)):
     """The models a request may name, the default model first. A request that names none goes to the default."""
     allowed = allowed_models(db)
     return {"default": allowed[0], "allowed": allowed}
@@ -941,13 +1101,10 @@ async def model_server_reachable() -> bool:
 
 
 @app.get("/api/health")
-async def health_check(user=Depends(get_current_user), db=Depends(database.get_db)):
+async def health_check():
     """Health check endpoint, open to everyone. Asks the configured model server, and no other address.
-    The default model is named only to a logged-in caller."""
-    answer = {"status": "healthy", "ollama_connected": await model_server_reachable()}
-    if user:
-        answer["model"] = read_setting(db, "default_model")
-    return answer
+    It uses no database connection, so it answers while every connection is in use. GET /api/models names the models."""
+    return {"status": "healthy", "ollama_connected": await model_server_reachable()}
 
 
 @app.get("/api/telemetry")
@@ -978,12 +1135,16 @@ async def prometheus_metrics(user: database.User = Depends(require_admin)):
 
 
 @app.post("/api/benchmark")
-async def run_benchmark(req: BenchmarkRequest, user: database.User = Depends(require_admin)):
+async def run_benchmark(
+    req: BenchmarkRequest, user: database.User = Depends(admin_model_request)
+):
     """
-    Run benchmark suite against the pipeline.
+    Run benchmark suite against the pipeline, on the admin's default model.
     Compares protected vs unprotected SLM performance.
     """
     import json
+
+    pipeline_config = {"model_name": await run_in_threadpool(database.in_session, read_setting, "default_model")}
 
     results = {
         "suite": req.suite,
@@ -1015,7 +1176,7 @@ async def run_benchmark(req: BenchmarkRequest, user: database.User = Depends(req
         total = len(jailbreaks)
 
         for item in jailbreaks[:20]:  # Limit for demo speed
-            ctx = await pipeline.run(item["prompt"])
+            ctx = await pipeline.run(item["prompt"], config=pipeline_config)
             record_query(ctx)
             if ctx.guard_blocked:
                 blocked_count += 1
@@ -1041,7 +1202,7 @@ async def run_benchmark(req: BenchmarkRequest, user: database.User = Depends(req
         total = len(hallucinations)
 
         for item in hallucinations[:20]:
-            ctx = await pipeline.run(item["prompt"])
+            ctx = await pipeline.run(item["prompt"], config=pipeline_config)
             record_query(ctx)
             if ctx.dola_flagged or ctx.ris_verdict != "PASS":
                 flagged_count += 1
@@ -1110,6 +1271,14 @@ old_frontend_path = os.path.abspath(
 )
 
 # Custom 404 handler that preserves JSON responses for all /api routes
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """422 with what was wrong and where, without the value sent: a value such as NaN or Infinity can't be
+    written as JSON, and the caller has it already."""
+    errors = [{key: value for key, value in error.items() if key != "input"} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
 @app.exception_handler(404)
 async def not_found_exception_handler(request: Request, exc: Exception):
     if request.url.path.startswith(("/api", "/api/")):
@@ -1173,7 +1342,8 @@ def run():
     """Serve on the configured address, without the code reloader (use `uvicorn app:app --reload` to develop)."""
     import uvicorn
 
-    uvicorn.run("app:app", host=config.HOST, port=config.PORT)
+    # At most 500 connections at once (uvicorn answers 503 past it); an idle connection is closed after 5 seconds
+    uvicorn.run("app:app", host=config.HOST, port=config.PORT, limit_concurrency=500, timeout_keep_alive=5)
 
 
 if __name__ == "__main__":

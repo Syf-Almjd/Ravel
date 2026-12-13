@@ -79,6 +79,14 @@ export const useStore = () => {
     }
   }
 
+  // Whether the server reaches the model server, and its default model. The health check is asked without the login:
+  // it needs none and tells nothing about the account; the default model comes from /api/models.
+  const checkModelServer = async () => {
+    const data = await $fetch<any>(`${config.public.apiBase}/api/health`)
+    await fetchModels()
+    return { connected: data.ollama_connected === true, defaultModel: models.value.default || 'unknown' }
+  }
+
   // The model to name in a request: the one chosen here if the server allows it, otherwise none (the server's default)
   const chosenModel = () => models.value.allowed.includes(settings.value.selectedModel) ? settings.value.selectedModel : null
 
@@ -213,6 +221,7 @@ export const useStore = () => {
     templates,
     models,
     fetchModels,
+    checkModelServer,
     chosenModel,
     updateSettings,
     fetchApiKeys,

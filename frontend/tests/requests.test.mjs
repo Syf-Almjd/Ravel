@@ -40,11 +40,8 @@ test('a refused chat message shows the reason the server gives', () => {
   assert.ok(/err\.data\?\.detail/.test(chat), 'the chat page shows err.data.detail')
 })
 
-test('a conversation the server refuses is not made up in the browser, and the reason is shown', () => {
-  const store = readFileSync(join(APP, 'composables/useStore.ts'), 'utf8')
-  const create = store.slice(store.indexOf('const createConversation'), store.indexOf('const deleteConversation'))
-  assert.ok(/showAlert\(err\.data\?\.detail/.test(create), 'the server\'s reason is shown')
-  assert.ok(/return null/.test(create) && !/unshift\(fallback/i.test(create), 'nothing is made up')
+// What the composables do is tested in composables.test.mjs; the pages are checked here, by their source.
+test('every page that starts a conversation checks that the server made it', () => {
   for (const [name, text] of sources()) {
     for (const call of text.matchAll(/const (\w+) = await createConversation\([^\n]*\n([^\n]*)/g)) {
       assert.ok(call[2].includes(`if (${call[1]})`), `${name} checks the conversation was made`)
@@ -65,13 +62,6 @@ test('a prompt in the address is put in the input box and never sent by itself',
 })
 
 test('a logout the server could not complete is reported, and the login is kept unless the user says otherwise', () => {
-  const auth = readFileSync(join(APP, 'composables/useAuth.ts'), 'utf8')
-  const logout = auth.slice(auth.indexOf('const logout'), auth.indexOf('const fetchProfile'))
-  assert.ok(!/finally/.test(logout), 'the login is not forgotten whatever the server answered')
-  assert.ok(/err\.status !== 401\)[^]*?return err\.data\?\.detail/.test(logout), 'the server\'s reason is returned')
-  // The login is forgotten in one place only: after the request, when the server ended the session or it had already ended
-  assert.equal([...logout.matchAll(/clearAuth\(\)/g)].length, 1, logout)
-  assert.ok(/\n {4}}\n {4}clearAuth\(\)\n {4}return null\n/.test(logout), logout)
   const sidebar = readFileSync(join(APP, 'components/Sidebar.vue'), 'utf8')
   assert.ok(/const failure = await logout\(\)\n {2}if \(failure && await showConfirm\([^]*?\)\) {\n {4}clearAuth\(\)/.test(sidebar), 'the user is asked')
 })
@@ -79,9 +69,6 @@ test('a logout the server could not complete is reported, and the login is kept 
 test('the model choices come from the server, and a choice it does not allow is not sent', () => {
   const topbar = readFileSync(join(APP, 'components/Topbar.vue'), 'utf8')
   assert.ok(/v-for="name in models\.allowed"/.test(topbar) && !/<option value=/.test(topbar), 'no model list is written into the page')
-  const store = readFileSync(join(APP, 'composables/useStore.ts'), 'utf8')
-  assert.ok(store.includes('/api/models'), 'the store reads the allowed models')
-  assert.ok(/models\.value\.allowed\.includes\(settings\.value\.selectedModel\) \? settings\.value\.selectedModel : null/.test(store))
   const chat = readFileSync(join(APP, 'pages/chat/[id].vue'), 'utf8')
   assert.ok(/model_name: chosenModel\(\)/.test(chat) && !/selectedModel/.test(chat), 'the chat sends only an allowed choice')
   const settings = readFileSync(join(APP, 'pages/settings.vue'), 'utf8')
