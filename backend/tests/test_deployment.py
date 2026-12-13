@@ -117,8 +117,14 @@ def test_the_platform_the_security_policy_and_the_server_name_the_same_version()
     with open(os.path.join(ROOT, "SECURITY.md")) as f:
         supported = f.read()
     major = version.split(".")[0]
-    assert f"| {major}.x     | :white_check_mark: |" in supported
-    assert f"| < {major}.0   | :x:                |" in supported
+    assert f"(`ravel-platform`) | {major}.x | :white_check_mark: |" in supported
+    assert f"| Ravel platform | < {major}.0 | :x: |" in supported
+    import ravel
+
+    engine = ".".join(ravel.__version__.split(".")[:2])
+    assert f"(`packages/ravel-check`) | {engine}.x | :white_check_mark: |" in supported
+    assert "security@" not in supported
+    assert "https://github.com/Syf-Almjd/Ravel/security/advisories/new" in supported
 
 
 def test_every_backend_requirement_has_an_upper_bound_and_none_is_unused():
@@ -143,3 +149,12 @@ def test_every_action_ci_uses_is_pinned_by_commit_and_dependabot_updates_them():
     with open(os.path.join(ROOT, ".github", "dependabot.yml")) as f:
         ecosystems = {update["package-ecosystem"] for update in yaml.safe_load(f)["updates"]}
     assert {"pip", "npm", "github-actions", "docker"} <= ecosystems
+
+
+def test_ci_audits_the_backend_and_each_skipped_advisory_names_its_package_and_reason():
+    with open(os.path.join(ROOT, ".pip-audit-ignore")) as f:
+        entries = [line.split(None, 2) for line in f if line.strip() and not line.startswith("#")]
+    assert entries and all(len(entry) == 3 and entry[0].startswith(("PYSEC-", "GHSA-", "CVE-")) for entry in entries)
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+        steps = [step.get("run", "") for job in yaml.safe_load(f)["jobs"].values() for step in job["steps"]]
+    assert any("pip-audit -r backend/requirements.txt" in run and ".pip-audit-ignore" in run for run in steps)
