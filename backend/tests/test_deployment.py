@@ -173,3 +173,12 @@ def test_ci_jobs_can_only_read_the_repository():
     assert workflow["permissions"] == {"contents": "read"}
     assert all("permissions" not in job for job in workflow["jobs"].values())
 
+
+def test_dependabot_proposes_no_update_that_the_guard_model_files_cannot_load():
+    with open(os.path.join(ROOT, ".github", "dependabot.yml")) as f:
+        pip = [update for update in yaml.safe_load(f)["updates"] if update["package-ecosystem"] == "pip"]
+    assert {update["directory"] for update in pip} == {"/backend", "/packages/ravel-check"}
+    for update in pip:
+        ignored = {rule["dependency-name"]: rule.get("update-types") for rule in update["ignore"]}
+        assert ignored["scikit-learn"] is None
+        assert ignored["numpy"] == ignored["joblib"] == ["version-update:semver-major"]
