@@ -1,5 +1,6 @@
 """The server's size limits, against a live server whose limits are small (conftest.LIMITS): the request body, one
-text, and the number of texts in a batch. Each is answered 413 with its own code."""
+text, and the number of texts in a batch. Each is answered 413 with its own code. A body over the limit is read to its
+end and dropped, up to DRAIN_BYTES past the limit, so that the client gets the answer; a longer one is cut off."""
 
 import json
 import socket
@@ -7,6 +8,8 @@ import socket
 import pytest
 from conftest import LIMITS
 from live_server import KEY
+
+from ravel.server.gate import DRAIN_BYTES
 
 BODY = int(LIMITS["RAVEL_MAX_BODY_BYTES"])
 TEXT = int(LIMITS["RAVEL_MAX_TEXT_BYTES"])
@@ -31,19 +34,61 @@ def status_and_body(answer: bytes) -> tuple[int, dict]:
     return int(head.split()[1]), json.loads(body)
 
 
-def test_a_declared_length_over_the_limit_is_answered_before_any_body_is_sent(server):
-    answer = exchange(server.port, HEAD + f"Content-Length: {BODY + 1}\r\n\r\n".encode())  # and no body at all
+def assert_too_large(answer: bytes) -> None:
     status, body = status_and_body(answer)
     assert status == 413 and body["error"]["code"] == "body_too_large" and str(BODY) in body["error"]["message"]
     assert b"connection: close" in answer.lower()
 
 
-def test_a_chunked_body_is_cut_off_as_soon_as_it_passes_the_limit(server):
+@pytest.mark.parametrize("length, expect", [(BODY + DRAIN_BYTES + 1, ""), (BODY + 1, "Expect: 100-continue\r\n")])
+def test_a_declared_length_over_the_limit_is_answered_before_any_body_is_sent(server, length, expect):
+    # too much to read and drop, or a client that waits to be told to send the body
+    answer = exchange(server.port, HEAD + f"Content-Length: {length}\r\n{expect}\r\n".encode())  # and no body
+    assert answer.startswith(b"HTTP/1.1 413 ")
+    assert_too_large(answer)
+
+
+@pytest.mark.parametrize("over", [1, DRAIN_BYTES])
+def test_a_body_over_the_limit_is_read_to_its_end_so_the_client_gets_the_413(server, over):
+    # The server reads the rest and drops it before it answers: a client still sending when the connection closes
+    # can lose the answer to a reset. Several times, since that loss depends on timing.
+    data = HEAD + f"Content-Length: {BODY + over}\r\n\r\n".encode() + b"x" * (BODY + over)
+    for _ in range(10):
+        assert_too_large(exchange(server.port, data))
+
+
+def test_a_chunked_body_over_the_limit_is_read_to_its_end_so_the_client_gets_the_413(server):
     chunk = b"x" * 16384
+    count = (BODY + DRAIN_BYTES) // len(chunk)  # over the limit, and within what is read past it
+    assert count * len(chunk) > BODY
     data = HEAD + b"Transfer-Encoding: chunked\r\n\r\n"
-    data += (hex(len(chunk))[2:].encode() + b"\r\n" + chunk + b"\r\n") * (BODY // len(chunk) + 1)  # never ends
-    status, body = status_and_body(exchange(server.port, data))
-    assert status == 413 and body["error"]["code"] == "body_too_large"
+    data += (hex(len(chunk))[2:].encode() + b"\r\n" + chunk + b"\r\n") * count + b"0\r\n\r\n"
+    for _ in range(10):
+        assert_too_large(exchange(server.port, data))
+
+
+def test_a_body_far_over_the_limit_is_cut_off_without_being_read(server):
+    chunk = b"x" * 65536
+    piece = hex(len(chunk))[2:].encode() + b"\r\n" + chunk + b"\r\n"
+    sent, most = 0, 64 * 1_048_576
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as s:
+        s.sendall(HEAD + b"Transfer-Encoding: chunked\r\n\r\n")
+        try:
+            while sent < most:
+                s.sendall(piece)
+                sent += len(chunk)
+        except TimeoutError:
+            pytest.fail("the server stopped reading the body but kept the connection open")
+        except OSError:  # reset, or the pipe broken: the server closed the connection
+            pass
+    # what the server read, then what the sockets' buffers held when it closed: far less than was offered
+    assert BODY + DRAIN_BYTES <= sent < 32 * 1_048_576
+
+
+def test_a_chunked_body_is_cut_off_as_soon_as_it_passes_what_is_read_past_the_limit(server):
+    size = BODY + DRAIN_BYTES + 1  # all sent, and the body still not ended: the server must not wait for the rest
+    data = HEAD + b"Transfer-Encoding: chunked\r\n\r\n" + hex(size + 100)[2:].encode() + b"\r\n" + b"x" * size
+    assert_too_large(exchange(server.port, data))  # read to the last byte sent, so nothing is lost to a reset
 
 
 def test_a_body_at_the_limit_is_read(server):

@@ -3,8 +3,9 @@ JSON answer for any error the routes did not answer themselves.
 
 The key is checked before any of the body is read. A check that would be refused anyway (the server is starting, or
 the pool is full) is refused next, also before the body is read. Then the body is read here, before the routes see
-it: a body over the limit is answered 413 as soon as its declared length, or the bytes received, pass the limit, and
-a body that has not all arrived within RAVEL_BODY_TIMEOUT seconds is answered 408. Both close the connection.
+it: a body over the limit is answered 413 (it is kept only up to the limit, and the rest is read and dropped, up to
+DRAIN_BYTES), and a body that has not all arrived within RAVEL_BODY_TIMEOUT seconds is answered 408. Both close the
+connection.
 
 When the server stops, it calls `stop` (the pool's: the checks still queued are answered at once), through the
 lifespan state that uvicorn hands each connection. A request it is still waiting for when RAVEL_SHUTDOWN_TIMEOUT ends
@@ -29,6 +30,7 @@ Send = Callable[[Message], Awaitable[None]]
 # (status, code, message, headers) for a request refused before its body is read, or None to read it
 Refusal = tuple[int, str, str, dict[str, str]]
 Precheck = Callable[[str], "Refusal | None"]
+DRAIN_BYTES = 1_048_576  # read and dropped past the body limit, so a client still sending gets the 413
 STOP_KEY = "ravel.stop"  # where the lifespan state holds the stop callable, for serving.HeaderDeadlineProtocol
 
 OPEN_PATHS = frozenset({"/v1/health", "/openapi.json"})  # answered without the API key
@@ -137,21 +139,29 @@ class Gate:
 
     async def read_body(self, scope: Scope, receive: Receive, send: Send, request_id: str) -> Receive | None:
         """The whole body, up to the limit, as a new receive for the app; None when no answer is to be given (one was
-        sent already, or the client has gone)."""
+        sent already, or the client has gone).
+
+        A body over the limit is read to its end and dropped, up to DRAIN_BYTES past the limit, before the 413: a
+        client still sending when the connection is closed can lose the answer to a reset. A body declared longer
+        than that, or one the client waits to be asked for (Expect: 100-continue), is answered before it is read."""
         limit, seconds = self.settings.max_body_bytes, self.settings.body_timeout
         too_large = error_body("body_too_large", f"the request body is over the limit of {limit} bytes",
                                request_id)
         declared = header(scope, b"content-length") or b""  # the HTTP server refuses one that is not a number
-        if declared.isdigit() and int(declared) > limit:
+        expects = (header(scope, b"expect") or b"").strip().lower() == b"100-continue"
+        if declared.isdigit() and int(declared) > limit and (expects or int(declared) > limit + DRAIN_BYTES):
             await send_json(send, 413, too_large, CLOSE)
             return None
         loop = asyncio.get_running_loop()
         deadline = loop.time() + seconds
-        chunks, size = [], 0
+        chunks: list[bytes] | None = []  # None once the body is over the limit: the rest is dropped
+        size = 0
         while True:
             try:
                 message = await asyncio.wait_for(receive(), max(deadline - loop.time(), 0))
             except TimeoutError:
+                if chunks is None:  # over the limit already: that is the answer
+                    break
                 await send_json(send, 408, error_body(
                     "body_timeout", f"the request body did not all arrive within {seconds} s", request_id), CLOSE)
                 return None
@@ -161,11 +171,14 @@ class Gate:
             chunk = message.get("body", b"")
             size += len(chunk)
             if size > limit:
-                await send_json(send, 413, too_large, CLOSE)
-                return None
-            chunks.append(chunk)
-            if not message.get("more_body", False):
+                chunks = None
+            elif chunks is not None:
+                chunks.append(chunk)
+            if not message.get("more_body", False) or size > limit + DRAIN_BYTES:
                 break
+        if chunks is None:
+            await send_json(send, 413, too_large, CLOSE)
+            return None
         body = b"".join(chunks)
         delivered = False
 
