@@ -58,3 +58,13 @@ def test_the_pin_pattern_finds_each_form_and_no_file_name():
             "ghcr.io/syf-almjd/ravel-security:1.2.3; pypi.org/pypi/ravel-security/1.2.3/json; version 1.2.3; "
             '"version": "1.2.3"; ravel-security-9.9.9.tgz; ravel-security:<version>')
     assert release_checks.PIN.findall(line) == ["1.2.3"] * 6
+
+
+def test_the_release_builds_and_runs_the_image_with_the_steps_every_pull_request_runs():
+    import yaml  # a local reusable workflow is not an action pinned by commit, so the release copies the steps
+
+    workflows = release_checks.ROOT / ".github" / "workflows"
+    pull_request = yaml.safe_load((workflows / "engine-image.yml").read_text())["jobs"]["image"]
+    release = yaml.safe_load((workflows / "release.yml").read_text())["jobs"]["image-test"]
+    assert release["steps"] == pull_request["steps"]
+    assert release["needs"] == "verify" and release["permissions"] == {"contents": "read"}

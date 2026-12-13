@@ -1,8 +1,9 @@
 name: Engine image
 
 # The check engine's server image (packages/ravel-check/Dockerfile): build it and run it. Every pull request that
-# touches the engine runs this, and release.yml calls it before a release publishes anything. Pushing the image is
-# release.yml's job, after both packages are published, so this workflow only ever reads the repository.
+# touches the engine runs this, and release.yml runs the same steps before a release publishes anything (a test in
+# .github/scripts keeps the two the same). Pushing the image is release.yml's job, after both packages are
+# published, so this workflow only ever reads the repository.
 
 on:
   pull_request:
@@ -10,7 +11,6 @@ on:
     paths:
       - "packages/ravel-check/**"
       - ".github/workflows/engine-image.yml"
-  workflow_call:
 
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
       - name: Build for this machine
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
-          DOCKER_BUILD_RECORD_UPLOAD: false  # no build record among the run's artifacts (release.yml calls this)
+          DOCKER_BUILD_RECORD_UPLOAD: false  # no build record among the run's artifacts
         with:
           context: packages/ravel-check
           load: true
