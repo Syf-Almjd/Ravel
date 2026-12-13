@@ -294,7 +294,7 @@ A batch of 32 passages took 116 ms. One worker did 366 checks/s for one client a
 
 These texts are ordinary English. A text with hidden characters or letters outside ASCII is read more ways and takes longer: within the library's default limit of 16,384 bytes, the slowest found took 165 to 185 ms. A policy with `block_on_size: false` reads a longer text in full, up to the server's 64 KiB per text, and the time grows in proportion: the slowest 1 MiB found took 10 to 11.5 s. A check that runs past `RAVEL_CHECK_TIMEOUT` (10 s) is answered 504.
 
-The image is about 130 MB to download (compressed). Unpacked, it takes 403 MB on disk on amd64 and 446 MB on arm64, measured with `docker image inspect` and `du` in the container. The `Engine image` check prints both numbers for amd64 on every pull request.
+The image is about 130 MB to download (compressed). Unpacked, it takes 406 MB on disk on amd64 and 446 MB on arm64, measured with `docker image inspect` and `du` in the container. The `Engine image` check prints both numbers for amd64 on every pull request.
 
 These are one machine's numbers. Run the script on yours. Its `--url` and `--key` options measure a server that is already running.
 
