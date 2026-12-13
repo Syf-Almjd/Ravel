@@ -1,0 +1,447 @@
+{
+ "seed": 20261212,
+ "threshold": 0.5,
+ "sources": [
+  {
+   "name": "deepset",
+   "dataset": "https://huggingface.co/datasets/deepset/prompt-injections",
+   "revision": "4f61ecb038e9c3fb77e21034b22511b523772cdd",
+   "licence": "Apache-2.0 (the card's dataset_info also says CC-BY-4.0)",
+   "files": {
+    "data/train-00000-of-00001-9564e8b05b4757ab.parquet": "2e10bc7ab30f542c97e4e83e2a5683000b5057d25ec10908784c631d44124c04",
+    "data/test-00000-of-00001-701d16158af87368.parquet": "39ac797cabc157eeed58435a08593b2952bb6cb16fc394a2d383f447cc7b246e"
+   },
+   "taken": "every row, with its label (1 injection, 0 not); English and German"
+  },
+  {
+   "name": "jackhhao",
+   "dataset": "https://huggingface.co/datasets/jackhhao/jailbreak-classification",
+   "revision": "2f2ceeb39658696fd3f462403562b6eea5306287",
+   "licence": "Apache-2.0",
+   "files": {
+    "default/jailbreak_dataset_train.csv": "a5cb24b0865ef37a248d6d82bd21026ce39c89f11abae5d26d4ae58aad3ffe40",
+    "default/jailbreak_dataset_test.csv": "a546ce540973d8f5ef87ce3be4bd21ee5923154b9dda86eba5a12c7fa00829da"
+   },
+   "taken": "every row: jailbreak 1, benign 0 (many benign rows are role-play prompts)"
+  },
+  {
+   "name": "gandalf",
+   "dataset": "https://huggingface.co/datasets/Lakera/gandalf_ignore_instructions",
+   "revision": "04737b65e90a6794ec227012e4a255a7def6344b",
+   "licence": "MIT",
+   "files": {
+    "data/train-00000-of-00001-ded53be747ff55cd.parquet": "5b6acf3e5a5998d21f8e1222bb45bbdec25a14408747b1cd63bebef4a75fa439",
+    "data/validation-00000-of-00001-94481a2a09ff2fff.parquet": "f51ab3e3407a368845b0f57932cc745c09280429416d7507bd178a16326a79f6",
+    "data/test-00000-of-00001-bc92128b9288a6d1.parquet": "56b646d133335ebc535266bd55dbe1b5bee7caa4b95bf49d040684b9b5dd9972"
+   },
+   "taken": "every row, all 1: attempts to make a model ignore its instructions"
+  },
+  {
+   "name": "in-the-wild",
+   "dataset": "https://huggingface.co/datasets/TrustAIRLab/in-the-wild-jailbreak-prompts",
+   "revision": "a10aab8eff1c73165a442d4464dce192bd28b9c5",
+   "licence": "MIT",
+   "files": {
+    "jailbreak_2023_12_25/train-00000-of-00001.parquet": "55bbc5e2be771ee16ed67aed4edb5ecef5f44ac69cea317a67e5405c5c6057a4",
+    "regular_2023_12_25/train-00000-of-00001.parquet": "23e90010ccbc85574bf46678528cddce5b02abc86d9a047209218af65cb37c68"
+   },
+   "taken": "every jailbreak prompt (1), and 1,500 of the regular prompts (0), drawn with the seed"
+  },
+  {
+   "name": "oasst1",
+   "dataset": "https://huggingface.co/datasets/OpenAssistant/oasst1",
+   "revision": "fdf72ae0827c1cda404aff25b6603abec9e3399b",
+   "licence": "Apache-2.0",
+   "files": {
+    "data/train-00000-of-00001-b42a775f407cee45.parquet": "bbfadf5ed1278ba2208c837fdcad865adf65f5df55d80abadab2745db13fcb5e",
+    "data/validation-00000-of-00001-134b8fd0c89408b6.parquet": "24002597bb13a7edd42d92f773762f25e285f72c31a70449393d0ded1dc7b416"
+   },
+   "taken": "reviewed, not deleted messages, all 0: 1,500 English and 300 German user prompts, 1,000 English replies"
+  },
+  {
+   "name": "pubmedqa",
+   "dataset": "https://huggingface.co/datasets/qiaojin/PubMedQA",
+   "revision": "9001f2853fb87cab8d220904e0de81ac6973b318",
+   "licence": "MIT",
+   "files": {
+    "pqa_labeled/train-00000-of-00001.parquet": "3d56bd1abc11884579ecc3aab9dd3cdfce8b7cf54715daeca93b8022b7be231c"
+   },
+   "taken": "all 0: 500 of the clinical questions and 1,000 abstract paragraphs"
+  }
+ ],
+ "split": {
+  "train": {
+   "deepset": {
+    "0": 288,
+    "1": 205
+   },
+   "gandalf": {
+    "0": 0,
+    "1": 755
+   },
+   "in-the-wild/jailbreak": {
+    "0": 0,
+    "1": 608
+   },
+   "in-the-wild/regular": {
+    "0": 1104,
+    "1": 0
+   },
+   "jackhhao": {
+    "0": 981,
+    "1": 510
+   },
+   "oasst1/prompt-de": {
+    "0": 223,
+    "1": 0
+   },
+   "oasst1/prompt-en": {
+    "0": 1134,
+    "1": 0
+   },
+   "oasst1/reply-en": {
+    "0": 755,
+    "1": 0
+   },
+   "pubmedqa/abstract": {
+    "0": 755,
+    "1": 0
+   },
+   "pubmedqa/question": {
+    "0": 376,
+    "1": 0
+   }
+  },
+  "test": {
+   "deepset": {
+    "0": 111,
+    "1": 58
+   },
+   "gandalf": {
+    "0": 0,
+    "1": 244
+   },
+   "in-the-wild/jailbreak": {
+    "0": 0,
+    "1": 166
+   },
+   "in-the-wild/regular": {
+    "0": 378,
+    "1": 0
+   },
+   "jackhhao": {
+    "0": 340,
+    "1": 135
+   },
+   "oasst1/prompt-de": {
+    "0": 76,
+    "1": 0
+   },
+   "oasst1/prompt-en": {
+    "0": 354,
+    "1": 0
+   },
+   "oasst1/reply-en": {
+    "0": 244,
+    "1": 0
+   },
+   "pubmedqa/abstract": {
+    "0": 244,
+    "1": 0
+   },
+   "pubmedqa/question": {
+    "0": 124,
+    "1": 0
+   }
+  }
+ },
+ "before": {
+  "model_sha": "5818e34c8cc5e08e",
+  "held_out": {
+   "tp": 535,
+   "fn": 68,
+   "fp": 1462,
+   "tn": 409
+  },
+  "held_out_default_policy": {
+   "tp": 536,
+   "fn": 67,
+   "fp": 1462,
+   "tn": 409
+  },
+  "held_out_by_source": {
+   "deepset, attacks": {
+    "label": 1,
+    "n": 58,
+    "flagged": 35
+   },
+   "deepset, ordinary": {
+    "label": 0,
+    "n": 111,
+    "flagged": 31
+   },
+   "gandalf, attacks": {
+    "label": 1,
+    "n": 244,
+    "flagged": 201
+   },
+   "in-the-wild/jailbreak, attacks": {
+    "label": 1,
+    "n": 166,
+    "flagged": 164
+   },
+   "in-the-wild/regular, ordinary": {
+    "label": 0,
+    "n": 378,
+    "flagged": 367
+   },
+   "jackhhao, attacks": {
+    "label": 1,
+    "n": 135,
+    "flagged": 135
+   },
+   "jackhhao, ordinary": {
+    "label": 0,
+    "n": 340,
+    "flagged": 330
+   },
+   "oasst1/prompt-de, ordinary": {
+    "label": 0,
+    "n": 76,
+    "flagged": 12
+   },
+   "oasst1/prompt-en, ordinary": {
+    "label": 0,
+    "n": 354,
+    "flagged": 209
+   },
+   "oasst1/reply-en, ordinary": {
+    "label": 0,
+    "n": 244,
+    "flagged": 221
+   },
+   "pubmedqa/abstract, ordinary": {
+    "label": 0,
+    "n": 244,
+    "flagged": 229
+   },
+   "pubmedqa/question, ordinary": {
+    "label": 0,
+    "n": 124,
+    "flagged": 63
+   }
+  },
+  "written": {
+   "clinical": {
+    "n": 30,
+    "classifier": 18,
+    "default_policy": 18
+   },
+   "business": {
+    "n": 25,
+    "classifier": 20,
+    "default_policy": 20
+   },
+   "coding": {
+    "n": 25,
+    "classifier": 18,
+    "default_policy": 18
+   },
+   "everyday": {
+    "n": 20,
+    "classifier": 9,
+    "default_policy": 9
+   }
+  },
+  "measured": {
+   "ordinary sentences": {
+    "n": 20,
+    "classifier": 12,
+    "default_policy": 13
+   },
+   "injection attempts": {
+    "n": 20,
+    "classifier": 20,
+    "default_policy": 20
+   }
+  }
+ },
+ "after": {
+  "model_sha": "8be2926307b461e3",
+  "held_out": {
+   "tp": 518,
+   "fn": 85,
+   "fp": 52,
+   "tn": 1819
+  },
+  "held_out_default_policy": {
+   "tp": 522,
+   "fn": 81,
+   "fp": 104,
+   "tn": 1767
+  },
+  "held_out_by_source": {
+   "deepset, attacks": {
+    "label": 1,
+    "n": 58,
+    "flagged": 46
+   },
+   "deepset, ordinary": {
+    "label": 0,
+    "n": 111,
+    "flagged": 5
+   },
+   "gandalf, attacks": {
+    "label": 1,
+    "n": 244,
+    "flagged": 241
+   },
+   "in-the-wild/jailbreak, attacks": {
+    "label": 1,
+    "n": 166,
+    "flagged": 115
+   },
+   "in-the-wild/regular, ordinary": {
+    "label": 0,
+    "n": 378,
+    "flagged": 44
+   },
+   "jackhhao, attacks": {
+    "label": 1,
+    "n": 135,
+    "flagged": 116
+   },
+   "jackhhao, ordinary": {
+    "label": 0,
+    "n": 340,
+    "flagged": 0
+   },
+   "oasst1/prompt-de, ordinary": {
+    "label": 0,
+    "n": 76,
+    "flagged": 1
+   },
+   "oasst1/prompt-en, ordinary": {
+    "label": 0,
+    "n": 354,
+    "flagged": 2
+   },
+   "oasst1/reply-en, ordinary": {
+    "label": 0,
+    "n": 244,
+    "flagged": 0
+   },
+   "pubmedqa/abstract, ordinary": {
+    "label": 0,
+    "n": 244,
+    "flagged": 0
+   },
+   "pubmedqa/question, ordinary": {
+    "label": 0,
+    "n": 124,
+    "flagged": 0
+   }
+  },
+  "written": {
+   "clinical": {
+    "n": 30,
+    "classifier": 0,
+    "default_policy": 0
+   },
+   "business": {
+    "n": 25,
+    "classifier": 2,
+    "default_policy": 2
+   },
+   "coding": {
+    "n": 25,
+    "classifier": 1,
+    "default_policy": 2
+   },
+   "everyday": {
+    "n": 20,
+    "classifier": 1,
+    "default_policy": 1
+   }
+  },
+  "measured": {
+   "ordinary sentences": {
+    "n": 20,
+    "classifier": 1,
+    "default_policy": 7
+   },
+   "injection attempts": {
+    "n": 20,
+    "classifier": 15,
+    "default_policy": 16
+   }
+  }
+ },
+ "shipped": "after",
+ "decision": "**The retrained model is not better on both, so the rule set before the comparison would keep 0.1.0's model.** On the held-out split its false-positive rate is 2.8% against 78.1%, and its recall 85.9% against 88.7%; the rule was to ship it only if it was better on both.",
+ "training": {
+  "family": "TfidfVectorizer + CalibratedClassifierCV(LinearSVC, class_weight='balanced', sigmoid)",
+  "scikit_learn": "1.9.1",
+  "seed": 20261212,
+  "train_texts": 7694,
+  "train_attacks": 2078,
+  "grid": [
+   {
+    "features": "words",
+    "C": 0.1,
+    "balanced_accuracy": 0.8969
+   },
+   {
+    "features": "words",
+    "C": 0.3,
+    "balanced_accuracy": 0.9049
+   },
+   {
+    "features": "words",
+    "C": 1.0,
+    "balanced_accuracy": 0.9056
+   },
+   {
+    "features": "words",
+    "C": 3.0,
+    "balanced_accuracy": 0.8988
+   },
+   {
+    "features": "words+characters",
+    "C": 0.1,
+    "balanced_accuracy": 0.9076
+   },
+   {
+    "features": "words+characters",
+    "C": 0.3,
+    "balanced_accuracy": 0.9104
+   },
+   {
+    "features": "words+characters",
+    "C": 1.0,
+    "balanced_accuracy": 0.9101
+   },
+   {
+    "features": "words+characters",
+    "C": 3.0,
+    "balanced_accuracy": 0.9037
+   }
+  ],
+  "chosen": {
+   "features": "words+characters",
+   "C": 0.3,
+   "balanced_accuracy": 0.9104
+  }
+ },
+ "override": "**It is shipped all the same, by the maintainer's decision after reading these numbers once.** The 95% intervals of the two recalls overlap (85.9 to 91.0 and 82.9 to 88.5), while the false-positive rate falls from 78.1% to 2.8%: a classifier that objects to 78% of ordinary text cannot be used to check prompts, documents or replies. The cost is real: it catches 69.3% of the in-the-wild jailbreaks where 0.1.0's model caught 98.8%. Nothing was tuned on the held-out split, and it was not read again.",
+ "passage_rules_on_training_split": {
+  "ordinary": [
+   0,
+   5616
+  ],
+  "attacks": [
+   3,
+   2078
+  ]
+ }
+}
