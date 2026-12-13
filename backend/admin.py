@@ -321,7 +321,7 @@ def list_all_requests(
 DEFAULT_SETTINGS = {
     "default_model": config.MODEL_NAME,     # The model a request that names none is sent to
     "allowed_models": (),                   # The other models a request may name
-    "registration_enabled": True,           # Whether new accounts can register
+    "registration_enabled": False,          # Whether new accounts can register; until saved, only while there is no admin
     "max_conversations_per_user": 100,
     "max_memories_per_user": 500,
     "memory_extraction_enabled": True,      # Whether memories are taken from chats
@@ -359,11 +359,14 @@ def _valid(key: str, value) -> bool:
 
 
 def read_setting(db: DBSession, key: str):
-    """A setting's value: the stored one, or the default when none is stored.
+    """A setting's value: the stored one, or the default when none is stored. Registration, until an admin saves it,
+    is open only while there is no admin account, who could open it.
 
     A stored value that is not valid reads as off, as 0, or as the deployment's model, never as more."""
     row = db.query(SystemSetting).filter_by(key=key).first()
     if row is None:
+        if key == "registration_enabled":
+            return db.query(User).filter_by(role="admin").first() is None
         return DEFAULT_SETTINGS[key]
     default, text = DEFAULT_SETTINGS[key], row.value or ""
     if isinstance(default, bool):

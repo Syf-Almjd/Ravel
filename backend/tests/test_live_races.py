@@ -17,8 +17,10 @@ CHATS = middleware.MAX_MODEL_REQUESTS_PER_ACCOUNT  # As many as one account may 
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
-    """Account 0 is an admin, account 1 a user; the model answers at once."""
-    with model_server() as model, live_server(tmp_path_factory.mktemp("races"), 2, admin=True, model=model) as served:
+    """Account 0 is an admin, account 1 a user; registration is open; the model answers at once."""
+    races = tmp_path_factory.mktemp("races")
+    settings = {"registration_enabled": "true"}
+    with model_server() as model, live_server(races, 2, settings=settings, admin=True, model=model) as served:
         yield served
 
 
