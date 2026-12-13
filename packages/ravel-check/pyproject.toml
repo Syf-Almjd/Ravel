@@ -32,7 +32,7 @@ dependencies = [
 # The HTTP server (ravel-security serve). The library itself needs none of these.
 server = [
     "fastapi>=0.115.0",
-    "uvicorn>=0.30.0",
+    "uvicorn>=0.30.0,!=0.43.*,!=0.44.*,<1",  # serving.py builds on uvicorn internals: ravel/server/uvicorn_check.py
     "pydantic>=2.9.0",
 ]
 

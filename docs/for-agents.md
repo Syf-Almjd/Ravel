@@ -26,14 +26,19 @@ The server and the client come from the registries once version 0.2.0 is publish
 npm view ravel-security@0.2.0 repository.url
 # published: git+https://github.com/Syf-Almjd/Ravel.git
 
-curl -s https://pypi.org/pypi/ravel-security/0.2.0/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["project_urls"]["Source"])'
+curl -s https://pypi.org/pypi/ravel-security/0.2.0/json | python3 -c '
+import json, sys
+try:
+    print(json.load(sys.stdin)["info"]["project_urls"]["Source"])
+except (ValueError, KeyError, TypeError):
+    print("not published")'
 # published: https://github.com/Syf-Almjd/Ravel/tree/main/packages/ravel-check
 
 docker manifest inspect ghcr.io/syf-almjd/ravel-security:0.2.0 > /dev/null && echo published
 ```
 
 - **All three print what is shown:** the release is published. Use the registry steps below, marked "Published".
-- **Any of them fails, or prints another repository:** it is not published, or the name belongs to someone else. Never install a package under that name from a registry then. Use the steps marked "Before the release", which build from this repository on GitHub at one commit of `main`. Find that commit, and use the same one for the server and the client:
+- **Any of them fails, prints `not published`, or prints another repository:** it is not published, or the name belongs to someone else. Never install a package under that name from a registry then. Use the steps marked "Before the release", which build from this repository on GitHub at one commit of `main`. Find that commit, and use the same one for the server and the client:
 
 ```bash
 RAVEL_REF=$(git ls-remote https://github.com/Syf-Almjd/Ravel refs/heads/main | cut -f1)
