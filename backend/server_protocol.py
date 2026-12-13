@@ -4,6 +4,9 @@ Ravel — the HTTP protocol the server is run with (`uvicorn app:app --http serv
 uvicorn's own protocol, which also closes a connection that has not sent a whole request's headers within
 HEADER_SECONDS of opening, or of its last answer. A connection that sends nothing, or its headers a little at a time,
 then holds no file handle for long.
+
+It uses uvicorn's internals (`cycle`, `cycle.response_complete`, `on_response_complete`, `loop`, `transport`), which
+is why requirements.txt keeps uvicorn below its next major release; tests/test_server_protocol.py fails if they change.
 """
 
 from uvicorn.protocols.http.auto import AutoHTTPProtocol
@@ -11,7 +14,9 @@ from uvicorn.protocols.http.auto import AutoHTTPProtocol
 HEADER_SECONDS = 10
 
 
-class Protocol(AutoHTTPProtocol):
+class ClosesIdleConnections:
+    """What Protocol adds to a uvicorn HTTP protocol class."""
+
     def connection_made(self, transport):
         super().connection_made(transport)
         self._close_without_request()
@@ -30,3 +35,7 @@ class Protocol(AutoHTTPProtocol):
                 self.transport.close()
 
         self.loop.call_later(HEADER_SECONDS, close)
+
+
+class Protocol(ClosesIdleConnections, AutoHTTPProtocol):
+    pass
