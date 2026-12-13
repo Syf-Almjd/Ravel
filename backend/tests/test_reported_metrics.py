@@ -34,3 +34,18 @@ def test_a_query_request_has_no_switch_for_the_safety_layers():
     import sys
 
     assert set(sys.modules["app"].QueryRequest.model_fields) == {"query", "model_name"}
+
+
+def test_a_chat_reports_no_per_token_values_which_the_server_does_not_measure(client, regular_user, db_session):
+    import database
+
+    _, headers = regular_user
+    body = {"prompt": "What is binary search?", "conversation_id": "conv_tokens", "enable_dola": True}
+    chat = client.post("/api/chat", json=body, headers=headers).json()
+    assert "token_stats" not in chat
+    messages = client.get("/api/conversations/conv_tokens/messages", headers=headers).json()
+    assert messages and all("token_stats" not in message for message in messages)
+    assert all("token_stats" not in entry for entry in client.get("/api/requests/history", headers=headers).json())
+    stored = [row.token_stats for row in db_session.query(database.Message).filter_by(conversation_id="conv_tokens")]
+    stored += [row.token_stats for row in db_session.query(database.RequestLog).filter_by(conversation_id="conv_tokens")]
+    assert stored and set(stored) == {None}

@@ -37,3 +37,10 @@ test('the docs page installs packages that exist, with their real API', () => {
   assert.match(docs, /from ravel import check/)
   assert.match(docs, /npm install ravel-security<\/pre>/)
 })
+
+test('a chat shows no per-token values, which the server does not measure', () => {
+  for (const page of ['pages/chat/[id].vue', 'pages/docs.vue']) {
+    assert.equal(source(page).includes('token_stats'), false, page)
+    assert.equal(source(page).includes('CONTRASTED'), false, page)
+  }
+})

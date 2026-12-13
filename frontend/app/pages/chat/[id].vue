@@ -102,18 +102,6 @@
                     </div>
                   </div>
 
-                  <!-- DoLa contrased tokens viz -->
-                  <div v-if="msg.token_stats && msg.token_stats.length > 0" class="dola-tokens-section">
-                    <span class="diag-detail-label block font-semibold text-muted text-small margin-bottom-sm">DOLA CONTRASTED DECODER VALUES</span>
-                    <div class="dola-token-bubbles">
-                      <span v-for="(t, tIdx) in msg.token_stats" :key="tIdx" 
-                            :class="['dola-token', { adjusted: t.adjusted_by_dola }]"
-                            :title="t.adjusted_by_dola ? 'Adjusted by DoLa contrasting layers' : 'Factual token'">
-                        <span class="tok-txt font-semibold">{{ t.token }}</span>
-                        <span class="dola-prob mono">{{ (t.contrasted_prob ?? 0).toFixed(2) }}</span>
-                      </span>
-                    </div>
-                  </div>
                 </div>
               </div>
             </div>
@@ -301,7 +289,6 @@ const handleFormSubmit = async () => {
       sender: 'assistant',
       text: response.response,
       metrics: response.metrics,
-      token_stats: response.token_stats,
       timestamp: new Date().toISOString()
     })
 
@@ -616,49 +603,6 @@ const scrollToBottom = () => {
 .diag-detail-val {
   color: var(--text-primary);
   font-weight: 600;
-}
-
-.dola-tokens-section {
-  margin-top: 16px;
-  border-top: 1px solid var(--border-color);
-  padding-top: 12px;
-}
-
-.dola-token-bubbles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.dola-token {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
-  background-color: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  padding: 3px 8px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-secondary);
-  transition: all 0.2s ease;
-}
-
-.dola-token:hover {
-  border-color: var(--text-muted);
-  background-color: var(--bg-hover);
-}
-
-.dola-token.adjusted {
-  background-color: var(--brand-subtle);
-  border-color: var(--brand-border);
-  color: var(--brand-primary);
-}
-
-.dola-prob {
-  font-size: 9px;
-  color: var(--text-muted);
 }
 
 /* Loading bubble */

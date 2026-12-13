@@ -88,8 +88,7 @@ curl -X POST http://localhost:8000/api/chat \
     "safeguarded": true,      // Active defense state
     "applied_cot": false,     // CoT reasoning triggered
     "blocked": false          // Block verdict
-  },
-  "token_stats": []
+  }
 }</pre>
           </div>
 
