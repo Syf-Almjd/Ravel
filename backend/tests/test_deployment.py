@@ -21,14 +21,16 @@ def test_run_directly_the_server_listens_on_this_machine_only_and_does_not_reloa
     monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
     sys.modules["app"].run()
     assert calls == [(
-        ("app:app",), {"host": "127.0.0.1", "port": 8000, "limit_concurrency": 500, "timeout_keep_alive": 5}
+        ("app:app",), {"host": "127.0.0.1", "port": 8000, "http": "server_protocol:Protocol", "timeout_keep_alive": 5}
     )]
 
 
-def test_the_image_runs_the_server_with_a_limit_on_connections():
+def test_the_image_runs_the_server_with_the_header_timeout_and_no_limit_on_connections():
+    """uvicorn's limit on connections counts idle ones, so it could keep every request out; the image has none."""
     with open(os.path.join(ROOT, "Dockerfile")) as f:
         command = [line for line in f if line.startswith("CMD [")][-1]
-    assert '"--limit-concurrency", "500", "--timeout-keep-alive", "5"' in command
+    assert '"--http", "server_protocol:Protocol", "--timeout-keep-alive", "5"' in command
+    assert "--limit-concurrency" not in command
 
 
 def test_the_address_and_port_come_from_the_environment(monkeypatch):
@@ -106,6 +108,25 @@ def test_an_optional_setting_reaches_the_app_only_when_it_is_set(name):
     so an unset value never reaches the server as an empty string."""
     assert name in compose()["ravel"]["environment"]
 
+
+def test_the_server_needs_a_uvicorn_that_loads_its_protocol_and_has_the_internals_it_uses():
+    with open(os.path.join(ROOT, "backend", "requirements.txt")) as f:
+        uvicorn = [line.strip() for line in f if line.startswith("uvicorn")]
+    assert uvicorn == ["uvicorn>=0.36.0,<1"]
+
+
+def test_ci_tests_the_backend_on_the_oldest_dependencies_it_allows():
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+        steps = yaml.safe_load(f)["jobs"]["backend-oldest"]["steps"]
+    runs = [step.get("run", "") for step in steps]
+    assert any("--resolution lowest-direct -r backend/requirements.txt ./packages/ravel-check" in run for run in runs)
+    assert any("pytest backend/tests/" in run for run in runs)
+
+
+def test_the_app_may_open_enough_files_for_many_connections():
+    with open(os.path.join(ROOT, "docker-compose.yml")) as f:
+        limits = yaml.safe_load(f)["services"]["ravel"]["ulimits"]["nofile"]
+    assert limits == {"soft": 65536, "hard": 65536}
 
 def test_the_platform_the_security_policy_and_the_server_name_the_same_version():
     import tomllib

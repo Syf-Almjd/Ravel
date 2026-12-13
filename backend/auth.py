@@ -136,6 +136,19 @@ def client_address(request: Request) -> str:
     return str(ipaddress.ip_network((ip, 64), strict=False))
 
 
+def login_attempt(body: LoginRequest, request: Request) -> LoginRequest:
+    """FastAPI dependency: the login's body, once it is valid, counted against the address's attempts a minute (429
+    past them). The route takes it before a database place, so an attempt past the limit takes none."""
+    check_rate_limit(client_address(request))
+    return body
+
+
+def register_attempt(body: RegisterRequest, request: Request) -> RegisterRequest:
+    """FastAPI dependency: the registration's body, once it is valid, counted like a login attempt."""
+    check_rate_limit(client_address(request))
+    return body
+
+
 def ensure_admin(db: DBSession, email: str | None, password: str | None) -> bool:
     """Make the admin account the deployment names (RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD), if it isn't there.
 
@@ -196,11 +209,13 @@ def _user_to_response(user: User) -> UserResponse:
 # ─── Routes ──────────────────────────────────────────────────
 
 @router.post("/register", response_model=AuthResponse)
-def register(body: RegisterRequest, request: Request, response: Response, db: DBSession = Depends(get_db)):
+def register(
+    request: Request,
+    response: Response,
+    body: RegisterRequest = Depends(register_attempt),  # Limits how many registrations an address makes
+    db: DBSession = Depends(get_db),
+):
     """Create a new account, always with the role "user". The admin account comes from the deployment."""
-    # Prevent spam — limit how many registrations per address
-    check_rate_limit(client_address(request))
-
     # An admin can close registration; then every request is answered the same way
     if not read_setting(db, "registration_enabled"):
         raise HTTPException(403, "Registration is closed on this server")
@@ -262,14 +277,18 @@ def register(body: RegisterRequest, request: Request, response: Response, db: DB
 
 
 @router.post("/login", response_model=AuthResponse)
-def login(body: LoginRequest, request: Request, response: Response, db: DBSession = Depends(get_db)):
+def login(
+    request: Request,
+    response: Response,
+    body: LoginRequest = Depends(login_attempt),
+    db: DBSession = Depends(get_db),
+):
     """Authenticate with email and password. Returns a JWT token on success, and gives the browser the account's
     device cookie."""
     # Limit the attempts made from one address, and make an account wait between attempts after failed logins;
     # a browser that has logged in to this account before is not held by failures from other addresses
     email = body.email.lower().strip()
     address = client_address(request)
-    check_rate_limit(address)
     user = db.query(User).filter_by(email=email).first()
     started = start_login_attempt(email, address, known_device=user is not None and known_device(request, user))
 

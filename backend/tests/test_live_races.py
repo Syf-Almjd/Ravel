@@ -9,22 +9,27 @@ import httpx
 import pytest
 from live import client_for, live_server, model_server
 
+import middleware
+
 TOGETHER = 6
+CHATS = middleware.MAX_MODEL_REQUESTS_PER_ACCOUNT  # As many as one account may have waiting on the model
 
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
-    """Account 0 is an admin, account 1 a user; the model answers at once."""
-    with model_server() as model, live_server(tmp_path_factory.mktemp("races"), 2, admin=True, model=model) as served:
+    """Account 0 is an admin, account 1 a user; registration is open; the model answers at once."""
+    races = tmp_path_factory.mktemp("races")
+    settings = {"registration_enabled": "true"}
+    with model_server() as model, live_server(races, 2, settings=settings, admin=True, model=model) as served:
         yield served
 
 
-def together(base, send):
-    """send(client, n) for n in range(TOGETHER), all at once. Returns the answers."""
+def together(base, send, count=TOGETHER):
+    """send(client, n) for n in range(count), all at once. Returns the answers."""
 
     async def run():
         async with client_for(base) as client:
-            return await asyncio.gather(*(send(client, n) for n in range(TOGETHER)))
+            return await asyncio.gather(*(send(client, n) for n in range(count)))
 
     return asyncio.run(run())
 
@@ -52,9 +57,9 @@ def test_chats_that_start_one_new_conversation_together_are_all_answered_and_kep
     headers = {"Authorization": f"Bearer {token}"}
     answers = together(base, lambda client, n: client.post(
         "/api/chat", json={"prompt": f"Question {n}", "conversation_id": "conv_together"}, headers=headers
-    ))
-    assert [answer.status_code for answer in answers] == [200] * TOGETHER
+    ), CHATS)
+    assert [answer.status_code for answer in answers] == [200] * CHATS
     conversations = httpx.get(f"{base}/api/conversations", headers=headers).json()
     assert [c["id"] for c in conversations] == ["conv_together"]
     messages = httpx.get(f"{base}/api/conversations/conv_together/messages", headers=headers).json()
-    assert sorted(m["text"] for m in messages if m["sender"] == "user") == [f"Question {n}" for n in range(TOGETHER)]
+    assert sorted(m["text"] for m in messages if m["sender"] == "user") == [f"Question {n}" for n in range(CHATS)]

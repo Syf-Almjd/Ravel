@@ -339,7 +339,7 @@ const globalRequests = ref([])
 const adminSettingsForm = reactive({
   default_model: '',
   allowed_models: '', // edited as text, sent as a list
-  registration_enabled: true,
+  registration_enabled: false,
   max_conversations_per_user: 100,
   max_memories_per_user: 500,
   memory_extraction_enabled: true

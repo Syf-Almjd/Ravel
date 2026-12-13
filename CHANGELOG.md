@@ -21,6 +21,13 @@ The changes to the Ravel platform: the server (`backend/`) and the web app (`fro
 - A connection that sends no request within 10 seconds is closed, and idle connections no longer count against the requests the server answers.
 - A request is authenticated before it takes a database place or a place with the model. One account may have at most 3 prompts waiting on the model, and a chat gives its place back once its answer is saved.
 - One address has at most 2 chunked bodies read at once.
+- The server needs uvicorn 0.36.0 or later, the first release that loads its protocol; CI also tests the backend on the oldest dependencies it allows.
+- A body with a declared length has 10 seconds to arrive, and is read before any route runs, so no route takes a database place while it waits.
+- One account, or one address for a login or a registration, holds at most 10 of the 100 database places.
+- The server keeps its connections below its open-files limit (less 512), closing the oldest idle one first; `docker-compose.yml` raises the limit to 65,536.
+- Registration is closed by default once there is an admin account, until the admin opens it.
+- A prompt over 65,536 characters is answered 422; the Ravel checks of a prompt run in worker threads, at most 4 at once.
+- Findings that flag a prompt without blocking it, such as `passage_instruction`, are returned in `flagged`, kept in the request's metrics and counted.
 
 ## Earlier
 

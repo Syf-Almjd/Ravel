@@ -25,7 +25,10 @@ this stage calls ravel.check() and writes its verdict onto the context, so the
 server and every app that imports Ravel decide the same way.
 """
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from functools import partial
 
 from ravel import Policy, check
 from ravel.sanitizer import normalize_homoglyphs
@@ -45,6 +48,23 @@ def server_policy() -> Policy:
     )
 
 
+# The checks are CPU work that takes up to a few seconds on a long text: they run in these threads, not on the event
+# loop, so the server keeps answering other requests meanwhile, and at most config.CHECKS_AT_ONCE run at once.
+_checks = ThreadPoolExecutor(max_workers=config.CHECKS_AT_ONCE, thread_name_prefix="ravel-check")
+
+
+async def in_worker(check_text, text: str, policy: Policy):
+    """check_text(text, policy=policy) (ravel.check), run in one of the checks' worker threads."""
+    return await asyncio.get_running_loop().run_in_executor(_checks, partial(check_text, text, policy=policy))
+
+
+def note_flags(ctx: PipelineContext, verdict):
+    """Add to ctx.flagged the codes of the verdict's findings that flag without blocking."""
+    for finding in verdict.reasons:
+        if not finding.blocks and finding.code not in ctx.flagged:
+            ctx.flagged.append(finding.code)
+
+
 class Sanitizer:
     """Stage 1: Cleans and validates user input before it goes anywhere else."""
 
@@ -52,7 +72,8 @@ class Sanitizer:
         """Run the sanitizer checks on the user input.
         This is called by the Pipeline orchestrator."""
         # Only the sanitizer here: the blocklist and the classifier are the Guard stage.
-        verdict = check(ctx.raw_input, policy=replace(server_policy(), blocklist=False, classifier=False))
+        verdict = await in_worker(check, ctx.raw_input, replace(server_policy(), blocklist=False, classifier=False))
+        note_flags(ctx, verdict)
 
         # The cleaned text for downstream stages. The server also sends the model
         # English letters in place of look-alikes, and no surrounding whitespace.

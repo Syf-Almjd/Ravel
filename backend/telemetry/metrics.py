@@ -47,6 +47,11 @@ AVG_RIS_SCORE = Gauge(
     "sentinel_avg_ris_score",
     "Running average RIS (quality) score across all queries",
 )
+FINDINGS_FLAGGED = Counter(
+    "sentinel_findings_flagged_total",
+    "Ravel findings that flagged a prompt without blocking it, by code (e.g. passage_instruction)",
+    ["code"],
+)
 DOLA_FLAGS = Counter(
     "sentinel_dola_flags_total",
     "Responses flagged by DoLa as potential hallucinations",
@@ -66,6 +71,7 @@ _stats = {
     "stage_latency_avgs": {},
     "stage_latency_sums": {},
     "recent_queries": [],  # Last 50 query traces (for the "live feed")
+    "flagged_findings": {},  # Code -> prompts with a finding of that code that flagged without blocking
 }
 
 
@@ -117,6 +123,11 @@ def record_query(pipeline_context):
         _stats["dola_flags"] += 1
         DOLA_FLAGS.inc()
 
+    # Track the findings that flagged a prompt without blocking it
+    for code in ctx.flagged:
+        _stats["flagged_findings"][code] = _stats["flagged_findings"].get(code, 0) + 1
+        FINDINGS_FLAGGED.labels(code=code).inc()
+
     # Keep a rolling window of recent queries (for the live dashboard feed)
     _stats["recent_queries"].append(
         {
@@ -124,6 +135,7 @@ def record_query(pipeline_context):
             "route": ctx.ease_route,
             "ris_score": ctx.ris_score,
             "blocked": ctx.guard_blocked,
+            "flagged": list(ctx.flagged),
             "latency_ms": round(ctx.total_latency_ms, 1),
         }
     )
@@ -143,6 +155,7 @@ def get_dashboard_stats() -> dict:
         "routes": dict(_stats["routes"]),
         "avg_ris": round(_stats["avg_ris"], 1),
         "dola_flags": _stats["dola_flags"],
+        "flagged_findings": dict(_stats["flagged_findings"]),
         "avg_latency_ms": round(_stats["avg_latency_ms"], 1),
         "stage_latency_avgs": {
             k: round(v, 2) for k, v in _stats["stage_latency_avgs"].items()
@@ -169,3 +182,4 @@ def reset_stats():
     _stats["stage_latency_avgs"] = {}
     _stats["stage_latency_sums"] = {}
     _stats["recent_queries"] = []
+    _stats["flagged_findings"] = {}
