@@ -58,6 +58,12 @@ def allow_many_files(count: int):
         resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
 
 
+def limit_open_files(count: int):
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_NOFILE, (count, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
+
+
 @contextmanager
 def model_server(delay: float = 0.0):
     """A stand-in for Ollama that answers every prompt after `delay` seconds. Yields its address."""
@@ -96,11 +102,13 @@ def model_server(delay: float = 0.0):
 
 @contextmanager
 def live_server(
-    tmp_path, accounts: int = 40, settings: dict[str, str] | None = None, admin: bool = False, model: str | None = None
+    tmp_path, accounts: int = 40, settings: dict[str, str] | None = None, admin: bool = False, model: str | None = None,
+    open_files: int | None = None,
 ):
     """Serve a copy of the backend with `accounts` accounts (user{n}@example.com, PASSWORD), each with a session,
     and the given admin settings stored; account 0 is an admin when `admin` is set. The model server is `model`,
-    else an address where none answers. Yields its address, the accounts' tokens and the server process."""
+    else an address where none answers; `open_files` is the server's open-files limit, else this process's. Yields
+    its address, the accounts' tokens and the server process."""
     backend = tmp_path / "backend"
     shutil.copytree(
         BACKEND, backend, ignore=shutil.ignore_patterns("tests", "__pycache__", "*.db", "chroma_db", ".secret_key")
@@ -130,6 +138,7 @@ def live_server(
     process = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", *image_command(), "--host", "127.0.0.1", "--port", str(port)],
         cwd=backend, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        preexec_fn=None if open_files is None else lambda: limit_open_files(open_files),
     )
     base = f"http://127.0.0.1:{port}"
     try:

@@ -121,3 +121,9 @@ def test_ci_tests_the_backend_on_the_oldest_dependencies_it_allows():
     runs = [step.get("run", "") for step in steps]
     assert any("--resolution lowest-direct -r backend/requirements.txt ./packages/ravel-check" in run for run in runs)
     assert any("pytest backend/tests/" in run for run in runs)
+
+
+def test_the_app_may_open_enough_files_for_many_connections():
+    with open(os.path.join(ROOT, "docker-compose.yml")) as f:
+        limits = yaml.safe_load(f)["services"]["ravel"]["ulimits"]["nofile"]
+    assert limits == {"soft": 65536, "hard": 65536}

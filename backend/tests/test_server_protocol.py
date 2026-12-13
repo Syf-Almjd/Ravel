@@ -72,6 +72,7 @@ def connect(implementation, app):
 @pytest.fixture(autouse=True)
 def short_header_timeout(monkeypatch):
     monkeypatch.setattr(server_protocol, "HEADER_SECONDS", SECONDS)
+    monkeypatch.setattr(server_protocol, "_open", {})
 
 
 @pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
@@ -126,5 +127,40 @@ def test_a_connection_waiting_after_an_answer_is_closed(implementation):
         protocol.data_received(b"GET / HTTP/1.1\r\n")  # Part of another request's headers, then nothing more
         await asyncio.sleep(SECONDS)
         assert transport.closed
+
+    asyncio.run(run())
+
+
+def test_the_cap_keeps_handles_below_the_open_files_limit(monkeypatch):
+    import resource
+
+    for soft, cap in ((65536, 65024), (1024, 512), (256, 128)):
+        monkeypatch.setattr(resource, "getrlimit", lambda _, soft=soft: (soft, resource.RLIM_INFINITY))
+        assert server_protocol.connection_cap() == cap
+    monkeypatch.setattr(resource, "getrlimit", lambda _: (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+    assert server_protocol.connection_cap() is None
+
+
+@pytest.mark.parametrize("implementation", IMPLEMENTATIONS)
+def test_at_the_cap_a_new_connection_closes_the_oldest_on_which_no_request_is_being_answered(
+    implementation, monkeypatch
+):
+    monkeypatch.setattr(server_protocol, "MAX_CONNECTIONS", 3)
+
+    async def run():
+        app = answering_after(1)
+        busy, busy_transport = connect(implementation, app)
+        busy.data_received(REQUEST)  # Being answered
+        _, idle_transport = connect(implementation, app)
+        _, newer_transport = connect(implementation, app)
+        _, newest_transport = connect(implementation, app)
+        assert (busy_transport.closed, idle_transport.closed, newer_transport.closed) == (False, True, False)
+        assert not newest_transport.closed
+        newer, _ = list(server_protocol._open)[1:]  # The busy connection, then the two newest
+        newer.data_received(REQUEST)
+        list(server_protocol._open)[2].data_received(REQUEST)
+        _, refused_transport = connect(implementation, app)  # Every open connection has a request being answered
+        assert refused_transport.closed
+        assert len(server_protocol._open) == 3
 
     asyncio.run(run())
