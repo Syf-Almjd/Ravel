@@ -61,6 +61,8 @@ def load_or_create_secret(path: str = SECRET_KEY_PATH, environ=os.environ) -> st
     return secret
 
 
+# A server moved to a new data directory is refused before a new key is written there (config.check_data_dir)
+config.check_data_dir()
 JWT_SECRET = load_or_create_secret()
 
 
