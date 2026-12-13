@@ -20,16 +20,16 @@ Put the key in the app's environment as `RAVEL_API_KEY`: in `.env` for local run
 
 ## Step 2: Find out whether the release is published
 
-The server and the client come from the registries once version 0.1.0 is published, and from GitHub before that. Run these three checks:
+The server and the client come from the registries once version 0.2.0 is published, and from GitHub before that. Run these three checks:
 
 ```bash
-npm view ravel-security@0.1.0 repository.url
+npm view ravel-security@0.2.0 repository.url
 # published: git+https://github.com/Syf-Almjd/Ravel.git
 
-curl -s https://pypi.org/pypi/ravel-security/0.1.0/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["project_urls"]["Source"])'
+curl -s https://pypi.org/pypi/ravel-security/0.2.0/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["project_urls"]["Source"])'
 # published: https://github.com/Syf-Almjd/Ravel/tree/main/packages/ravel-check
 
-docker manifest inspect ghcr.io/syf-almjd/ravel-security:0.1.0 > /dev/null && echo published
+docker manifest inspect ghcr.io/syf-almjd/ravel-security:0.2.0 > /dev/null && echo published
 ```
 
 - **All three print what is shown:** the release is published. Use the registry steps below, marked "Published".
@@ -47,7 +47,7 @@ If the app uses Docker Compose, add this service to the compose file and give th
 ```yaml
 services:
   ravel:
-    image: ghcr.io/syf-almjd/ravel-security:0.1.0   # Published. Pin the version; don't use latest
+    image: ghcr.io/syf-almjd/ravel-security:0.2.0   # Published. Pin the version; don't use latest
     environment:
       RAVEL_API_KEY: ${RAVEL_API_KEY:?set RAVEL_API_KEY}
     read_only: true
@@ -91,7 +91,7 @@ EOF
 **Without Docker** (Python 3.11 or newer):
 
 ```bash
-pip install "ravel-security[server]==0.1.0"     # Published
+pip install "ravel-security[server]==0.2.0"     # Published
 # Before the release: pip install "ravel-security[server] @ git+https://github.com/Syf-Almjd/Ravel@$RAVEL_REF#subdirectory=packages/ravel-check"
 RAVEL_API_KEY=... ravel-security serve           # listens on http://127.0.0.1:8080
 ```
@@ -109,7 +109,7 @@ curl -s http://127.0.0.1:8080/v1/check -H "Authorization: Bearer $RAVEL_API_KEY"
 **Published:**
 
 ```bash
-npm install ravel-security@0.1.0
+npm install ravel-security@0.2.0
 ```
 
 **Before the release**, build the package at the same commit as the server, and keep the file it makes in the app's repository, so that the app's lockfile points at a file that stays:
@@ -121,7 +121,7 @@ mkdir -p vendor && cp /tmp/ravel-src/packages/ravel-check-js/ravel-security-*.tg
 npm install ./vendor/ravel-security-*.tgz
 ```
 
-Once the release is published, replace it with `npm install ravel-security@0.1.0` and delete the file from `vendor/`.
+Once the release is published, replace it with `npm install ravel-security@0.2.0` and delete the file from `vendor/`.
 
 The client needs Node 18 or newer. Import it only in server-side code: API routes, server actions, the backend. **Never import it in code that runs in the browser.** The browser would then hold `RAVEL_API_KEY`, and the server sends no CORS headers anyway.
 
@@ -260,7 +260,7 @@ Add these tests, using the app's own test runner:
 - [ ] The model gets `sanitized_text`, and so does the user, never the originals.
 - [ ] Every call fails closed, and the test with the server unreachable passes.
 - [ ] Nothing logs the text, a finding's `detail`, or `sanitized_text`.
-- [ ] The image and the package are pinned: version 0.1.0 from the registries, or one commit of `main` (`RAVEL_REF`) for both before the release.
+- [ ] The image and the package are pinned: version 0.2.0 from the registries, or one commit of `main` (`RAVEL_REF`) for both before the release.
 
 ## Reference
 

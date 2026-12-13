@@ -184,6 +184,7 @@ def test_the_openapi_schema_is_served_without_a_key_and_is_the_one_in_the_reposi
     served = r.json
     assert shape(served) == shape(json.loads(OPENAPI.read_text(encoding="utf-8")))
     assert served["info"]["version"] == ravel.__version__
+    assert json.loads(OPENAPI.read_text(encoding="utf-8"))["info"]["version"] == ravel.__version__  # it is released
     assert set(served["paths"]) == {"/v1/check", "/v1/check/batch", "/v1/health", "/v1/version"}
     assert served["paths"]["/v1/check"]["post"]["security"] == [{"apiKey": []}]
     assert "security" not in served["paths"]["/v1/health"]["get"]
