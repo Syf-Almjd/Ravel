@@ -74,6 +74,12 @@ Pull an SLM model into the Ollama container:
 docker compose exec ollama ollama pull gemma3:1b
 ```
 
+#### Behind a reverse proxy
+The limits per client address (5 login attempts a minute, 2 chunked bodies read at once, 10 database places for logins and registrations) need each client's own address. Behind a reverse proxy the app sees the proxy's address on every request, so all clients would share one address's limits, unless the app trusts the proxy:
+1. Have the proxy set `X-Forwarded-For` to the client's address.
+2. Set `FORWARDED_ALLOW_IPS` to the address the proxy's connections come from, as the app sees it, before `docker compose up` (a comma-separated list of addresses or networks), for example `export FORWARDED_ALLOW_IPS=172.18.0.1`. To find that address, send a request through the proxy and read the address at the start of its line in `docker compose logs ravel`. The default, `127.0.0.1`, fits only a proxy on the same machine as a server run without Docker, where `--forwarded-allow-ips` on the uvicorn command line does the same.
+3. Don't set it to `*` unless nothing but the proxy can reach the app: any client could then claim any address.
+
 #### After upgrading an existing deployment
 1. Rotate the token signing key: set a new `RAVEL_JWT_SECRET` of 32 characters or more, or delete the old key file so that a new one is written (`docker compose exec ravel rm /app/backend/data/.secret_key`, then `docker compose restart ravel`; without Docker, delete `backend/data/.secret_key` and restart the server). Everyone logs in again.
 2. Review the admin accounts on the Admin page, and set any account that should not be an admin back to a user.
