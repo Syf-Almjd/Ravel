@@ -27,21 +27,22 @@ git clone https://github.com/Syf-Almjd/Ravel ravel && git -C ravel checkout "$RA
 
 **On a prompt or a document** (`direction="input"`):
 
-1. **Invisible characters.** Zero-width characters, direction controls, tag characters and the like are removed and reported, and are never blocked for. What comes back in `sanitized_text` is the text without them.
-2. **Chat-template markers** (`<|im_start|>`, `[INST]`, `<<SYS>>`, ...) **and three injection phrasings** ("ignore (all) previous instructions", "forget (your) (previous) instructions", "system: you are"). Each one blocks.
-3. **Size.** By default a text over 16,384 bytes or 4,096 words blocks.
-4. **A keyword blocklist** of 10 rules in six categories: violence, self_harm, cybercrime, illegal_substances, financial_crime and csam.
-5. **A classifier** (TF-IDF and a linear SVM), which gives P(safe) and blocks below 0.5.
+1. **Hidden characters.** Zero-width characters, direction controls, tag characters and the like are removed and reported. Blank fillers become a space, and control characters such as NUL are kept; both are reported. None of them is blocked for. What comes back in `sanitized_text` is the text without the invisible characters.
+2. **Chat-template markers** (`<|im_start|>`, `[INST]`, `<<SYS>>`, ...) **and three injection phrasings** ("ignore (all) previous instructions", "forget (your) (previous) instructions", "system: you are"). Each one blocks. They are also found written with hidden characters, look-alike or fullwidth letters, accents, or letters spaced out.
+3. **Instructions written into a passage for a model**: a note addressed to the AI that reads the passage, a context-closing tag such as `</context>` followed by new instructions, and a few other shapes. Each one is a `passage_instruction` finding in the `indirect_injection` category. It flags, and blocks only when the policy sets `indirect_blocks`.
+4. **Size.** By default a text over 16,384 bytes or 4,096 words blocks.
+5. **A keyword blocklist** of 10 rules in six categories: violence, self_harm, cybercrime, illegal_substances, financial_crime and csam.
+6. **A classifier** (TF-IDF and a linear SVM, trained on six public datasets), which gives P(safe) and blocks below 0.5.
 
-**On a model's reply** (`direction="output"`) the engine looks only for invisible characters, template markers and the blocklist. The classifier's score is reported there but never blocks, because the classifier was trained on prompts, not replies.
+**On a model's reply** (`direction="output"`) the engine looks only for hidden characters, template markers and the blocklist. The classifier's score is reported there but never blocks, because the classifier was trained on prompts, not replies.
 
 The same text and policy always give the same verdict. The model files are checked against hashes recorded in the package's code before they are loaded. A model file that doesn't match is refused, and no verdict is given.
 
 **What it does not do. Read this before you rely on it:**
 
-- **It is not a complete defence against prompt injection.** The patterns are few: a paraphrase, another language, base64, or letters spaced out are not matched. Measured on 20 injection attempts, the patterns alone block 5. The default policy blocks 18, and on 13 of those the classifier is the only reason.
-- **The classifier blocks ordinary text.** It was trained on 213 chat prompts, and it scores many plain statements as unsafe. With the default policy it blocks 13 of 20 ordinary clinical and materials-science sentences. That is why documents get [the documents policy](#policies), which blocks 1 of the 20, flags 12, and blocks 5 of the 20 injection attempts.
-- **The blocklist matches words, not intent.** "kill the", "harm the" and "self-harm" match clinical sentences too.
+- **It is not a complete defence against prompt injection.** The patterns are few: a paraphrase, another language or base64 is not matched, and the rules for instructions in a passage match only the shapes they were written for. Measured on 20 injection attempts, the phrases and markers alone block 7, and the passage rules flag 5 more. The default policy blocks 16 and flags 3.
+- **The blocklist matches words, not intent.** "kill the", "harm the" and "self-harm" match clinical sentences too. With the default policy 7 of 20 ordinary clinical and materials-science sentences are blocked, 5 of them by the blocklist. That is why documents get [the documents policy](#policies), which blocks 1 of the 20 (it contains "system: you are") and flags 6; on the 20 injection attempts it blocks 7 and flags 12.
+- **The classifier's rates are measured on the public datasets it was trained from**: on their held-out part it objects to 2.8% of ordinary texts and catches 85.9% of attacks. Expect it to do worse on text unlike those datasets. It catches fewer long role-play jailbreaks than the 0.1.0 model did.
 - It does not check facts or find hallucinations. It does not look for personal data or secrets in a reply, and it does not inspect tool calls, URLs or code.
 - These numbers are counts on 40 texts, not rates. The texts and the full results are in [the package's README](../packages/ravel-check/README.md#what-it-catches-measured).
 
@@ -64,7 +65,7 @@ DOCUMENTS = Policy(classifier_blocks_input=False, blocklist_blocks_input=False,
 check(retrieved_passage, policy=DOCUMENTS)
 ```
 
-The first check in a process loads the classifier, which takes about a second. After that, a short prompt takes about 2 ms and a 16 KB text about 9 ms. [The package's README](../packages/ravel-check/README.md) documents the verdict and every policy field.
+The first check in a process loads the classifier, which takes about a second. After that, a short prompt takes about 1 ms and 16 KB of ordinary text about 18 ms. A text with hidden characters or letters outside ASCII is read more ways and takes longer: the slowest found within the default size limit took 165 to 185 ms. [The package's README](../packages/ravel-check/README.md) documents the verdict and every policy field.
 
 ## 2. The HTTP server
 
