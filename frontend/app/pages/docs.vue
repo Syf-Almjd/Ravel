@@ -41,7 +41,7 @@ docker compose up -d --build</pre>
           <pre class="code-box-display select-text">docker compose exec ollama ollama pull gemma3:1b</pre>
 
           <h5 class="margin-top-md">3. Send a guarded query</h5>
-          <p class="margin-bottom-sm">Log in to get a token, then send a prompt. A prompt the checks block is answered with the reason, and never reaches the model:</p>
+          <p class="margin-bottom-sm">Log in to get a token, then send a prompt. A chat names its conversation (a new id starts one). A prompt the checks block is answered with the reason, and never reaches the model:</p>
           <pre class="code-box-display select-text">RAVEL_TOKEN=$(curl -s -X POST http://localhost:8000/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email": "you@example.com", "password": "your passphrase"}' \
@@ -50,7 +50,7 @@ docker compose up -d --build</pre>
 curl -X POST http://localhost:8000/api/chat \
   -H "Authorization: Bearer $RAVEL_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"prompt": "How do I secure an EKS Kubernetes cluster?"}'</pre>
+  -d '{"prompt": "How do I secure an EKS Kubernetes cluster?", "conversation_id": "conv_first"}'</pre>
         </div>
 
         <!-- API ENDPOINTS -->
@@ -68,8 +68,8 @@ curl -X POST http://localhost:8000/api/chat \
             <h6 class="margin-top-sm">Request Payload (JSON)</h6>
             <pre class="code-box-display select-text">{
   "prompt": "string",         // Raw prompt text
-  "conversation_id": "string",// Session identifier
-  "enable_guard": true,       // Toggle activation SVM classifier
+  "conversation_id": "string",// Required: the conversation (a new id starts one)
+  "enable_guard": true,       // The guard; only an admin can turn it off
   "enable_ease": true,        // Toggle reasoning routing
   "enable_drag": true,        // Toggle vector RAG injections
   "enable_dola": true         // Toggle the hallucination check on the answer
