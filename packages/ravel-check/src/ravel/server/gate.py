@@ -66,6 +66,7 @@ class Gate:
         self.key = settings.api_key.encode()
         self.precheck = precheck or (lambda _path: None)
         self.stop = stop
+        self.open_requests = 0  # HTTP requests not yet answered and logged
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
@@ -84,6 +85,7 @@ class Gate:
         scope["state"]["log"] = {}
         status = 0
         started = time.perf_counter()
+        self.open_requests += 1
 
         async def send_with_id(message: Message) -> None:
             nonlocal status
@@ -124,11 +126,20 @@ class Gate:
             logs.event("unhandled_error", logging.ERROR, request_id=request_id, error_type=type(error).__name__,
                        error_where=logs.where(error))
         finally:
+            self.open_requests -= 1
             path = scope["path"] if scope["path"] in KNOWN_PATHS else "other"
             quiet = path == "/v1/health" and status == 200  # a health probe every few seconds: debug only
             logs.event("request", logging.DEBUG if quiet else logging.INFO, request_id=request_id,
                        method=scope["method"], path=path, status=status,
                        ms=round((time.perf_counter() - started) * 1000, 2), **scope["state"]["log"])
+
+    async def answered(self, seconds: float) -> None:
+        """Wait, up to `seconds`, until every request still open has been answered. At the end of a shutdown uvicorn
+        has just cancelled them, and each is writing its 503: without the wait, the process could end first."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + seconds
+        while self.open_requests and loop.time() < deadline:
+            await asyncio.sleep(0.01)
 
     def authorized(self, scope: Scope) -> bool:
         if not self.key or scope["path"] in OPEN_PATHS:

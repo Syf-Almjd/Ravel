@@ -105,6 +105,7 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
             yield
         finally:
             pool.shutdown()
+            await gate.answered(1)  # the requests uvicorn has just ended are still writing their 503s
 
     api = FastAPI(title="Ravel check engine", version=__version__, description=DESCRIPTION, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url="/openapi.json")
@@ -214,7 +215,8 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
         return api.openapi_schema
 
     api.openapi = openapi  # type: ignore[method-assign]
-    return Gate(api, settings, precheck, stop=pool.stop)
+    gate = Gate(api, settings, precheck, stop=pool.stop)
+    return gate
 
 
 def create_app_from_env() -> Gate:
