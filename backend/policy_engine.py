@@ -143,4 +143,16 @@ def init_policy():
     apply_policy_to_runtime(parsed)
     unknown = not_applied(parsed)
     if unknown:
-        log.warning("Ravel does not apply these settings: %s. Remove them from the security policy.", ", ".join(unknown))
+        # A policy saved by an earlier version: keep what is applied, so that it can be saved again unchanged
+        applied = {section for section, *_ in SETTINGS}
+        kept = {}
+        for section, values in parsed.items():
+            if section in DESCRIPTIONS:
+                kept[section] = values
+            elif section in applied:
+                values = {key: value for key, value in (values or {}).items() if f"{section}.{key}" not in unknown}
+                if values:
+                    kept[section] = values
+        with open(POLICY_FILE_PATH, "w") as f:
+            f.write(yaml.safe_dump(kept, sort_keys=False))
+        log.warning("Removed from the security policy, as Ravel does not apply them: %s", ", ".join(unknown))
