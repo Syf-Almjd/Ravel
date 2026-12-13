@@ -61,6 +61,15 @@ OVERLOADED = (503, "overloaded", "every check thread is busy and the queue is fu
 SHUTTING_DOWN = (503, "shutting_down", "the server is stopping; send the request again", {"connection": "close"})
 
 
+def detail(error: dict) -> dict[str, str]:
+    """One entry of a 422's details: the field, as the client wrote it, and what is wrong with it."""
+    if error["type"] == "json_invalid":  # its place is ("body", a position in the body), not a field
+        # json's own words, without what some of them quote from the body after a colon ("Invalid \\escape: 'x'")
+        reason = str(error.get("ctx", {}).get("error", "decode error")).split(":")[0].removesuffix(" at")
+        return {"field": "body", "message": f"not valid JSON: {reason} at character {error['loc'][-1]}"}
+    return {"field": field_name(error["loc"][1:]), "message": error["msg"]}
+
+
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str, headers: dict[str, str] | None = None):
         self.status, self.code, self.message, self.headers = status, code, message, headers
@@ -176,7 +185,7 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
     @api.exception_handler(RequestValidationError)
     async def invalid(request: Request, e: RequestValidationError) -> JSONResponse:
         # the message only: pydantic's error also holds the input, which can be the text
-        details = [{"field": field_name(error["loc"][1:]), "message": error["msg"]} for error in e.errors()[:20]]
+        details = [detail(error) for error in e.errors()[:20]]
         message = "the request is not valid: " + "; ".join(f"{d['field']}: {d['message']}" for d in details[:3])
         return reply(request, 422, "invalid_request", message, details=details)
 
