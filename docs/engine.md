@@ -151,7 +151,7 @@ Each setting can be given as a flag or as an environment variable. The flag wins
 | `RAVEL_HOST` | `--host` | `127.0.0.1` | The address to listen on. Another address needs an API key. The Docker image sets `0.0.0.0` |
 | `RAVEL_ALLOW_NO_KEY` | `--allow-no-key` | `false` | Listen on another address without a key. Use it only on a network you control |
 | `RAVEL_PORT` | `--port` | `8080` | The port |
-| `RAVEL_WORKERS` | `--workers` | `1` | Processes. Each loads its own classifier and adds throughput; one process uses about 100 MB of memory in the image |
+| `RAVEL_WORKERS` | `--workers` | `1` | Processes. Each loads its own classifier and adds throughput; one process uses about 125 MB of memory in the image |
 | `RAVEL_THREADS` | `--threads` | `1` | Checks that one process runs at the same time |
 | `RAVEL_MAX_QUEUE` | `--max-queue` | `64` | Checks one process holds waiting for a thread. Past that, it answers 503 at once |
 | `RAVEL_CHECK_TIMEOUT` | `--timeout` | `10` | Seconds a request may wait for its check, time in the queue included. After that it is answered 504 |
@@ -270,29 +270,31 @@ When there is no verdict, the text has not been checked. Treat it as blocked:
 
 ## Performance, measured
 
-Measured with `python packages/ravel-check/scripts/bench_server.py`, which prints these tables. The server ran with one worker and one thread, on an Apple M1 Max (10 cores) with macOS and Python 3.13.13. Each line is 1,000 requests (200 for the 16 KB text), made one at a time over a kept-alive connection. A latency is measured by the client around the whole request. `server ms` is the verdict's own `ms`, the time inside `ravel.check()`.
+Measured for 0.2.0 with `python packages/ravel-check/scripts/bench_server.py`, which prints these tables. The server ran with one worker and one thread, on an Apple M1 Max (10 cores) with macOS and Python 3.13.13. Each line is 1,000 requests (200 for the 16 KB text), made one at a time over a kept-alive connection. A latency is measured by the client around the whole request. `server ms` is the verdict's own `ms`, the time inside `ravel.check()`.
 
-**The server run directly** (`ravel-security serve`). Cold start, from starting the process to the first 200 from `/v1/health`, was 1.44 s.
-
-| Text | Bytes | p50 ms | p95 ms | server ms (median) |
-|---|---|---|---|---|
-| A prompt, default policy | 63 | 2.73 | 3.39 | 2.06 |
-| A passage, documents policy | 1,716 | 3.39 | 3.87 | 2.70 |
-| A 16 KB text, documents policy | 15,750 | 10.09 | 10.67 | 9.27 |
-
-A batch of 32 passages took 84 ms. On short prompts, one worker did 367 checks/s for one client and 409 checks/s for 8 concurrent clients. With `--workers 4` and 8 clients it did 1,387 checks/s: to add throughput, add workers.
-
-**The Docker image, under Docker Desktop on the same Mac.** That setup adds its virtual machine and port forwarding. From `docker run` to the first 200 from `/v1/health` took 1.56 s.
+**The server run directly** (`ravel-security serve`). Cold start, from starting the process to the first 200 from `/v1/health`, was 1.68 s.
 
 | Text | Bytes | p50 ms | p95 ms | server ms (median) |
 |---|---|---|---|---|
-| A prompt, default policy | 63 | 4.06 | 5.25 | 2.65 |
-| A passage, documents policy | 1,716 | 5.32 | 7.47 | 3.61 |
-| A 16 KB text, documents policy | 15,750 | 15.83 | 17.82 | 13.41 |
+| A prompt, default policy | 63 | 1.69 | 2.10 | 1.14 |
+| A passage, documents policy | 1,716 | 3.53 | 4.11 | 2.94 |
+| A 16 KB text, documents policy | 15,750 | 18.50 | 19.58 | 17.70 |
 
-A batch of 32 passages took 106 ms. One worker did 248 checks/s for one client and 290 for 8.
+A batch of 32 passages took 94 ms. On short prompts, one worker did 579 checks/s for one client and 684 checks/s for 8 concurrent clients. With `--workers 4` and 8 clients it did 1,999 checks/s: to add throughput, add workers.
 
-The image is about 129 MB to download (compressed). Unpacked, it takes 403 MB on disk on amd64 and 443 MB on arm64, measured with `docker image inspect` and `du` in the container. The `Engine image` check prints both numbers for amd64 on every pull request.
+**The Docker image, under Docker Desktop on the same Mac.** That setup adds its virtual machine and port forwarding. From `docker run` to the first 200 from `/v1/health` took 1.99 s.
+
+| Text | Bytes | p50 ms | p95 ms | server ms (median) |
+|---|---|---|---|---|
+| A prompt, default policy | 63 | 2.58 | 3.32 | 1.43 |
+| A passage, documents policy | 1,716 | 5.17 | 5.96 | 3.86 |
+| A 16 KB text, documents policy | 15,750 | 25.27 | 26.89 | 23.44 |
+
+A batch of 32 passages took 116 ms. One worker did 366 checks/s for one client and 500 for 8. After these runs the container used 125 MiB of memory.
+
+These texts are ordinary English. A text with hidden characters or letters outside ASCII is read more ways and takes longer: within the library's default limit of 16,384 bytes, the slowest found took 165 to 185 ms. A policy with `block_on_size: false` reads a longer text in full, up to the server's 64 KiB per text, and the time grows in proportion: the slowest 1 MiB found took 10 to 11.5 s. A check that runs past `RAVEL_CHECK_TIMEOUT` (10 s) is answered 504.
+
+The image is about 130 MB to download (compressed). Unpacked, it takes 403 MB on disk on amd64 and 446 MB on arm64, measured with `docker image inspect` and `du` in the container. The `Engine image` check prints both numbers for amd64 on every pull request.
 
 These are one machine's numbers. Run the script on yours. Its `--url` and `--key` options measure a server that is already running.
 
