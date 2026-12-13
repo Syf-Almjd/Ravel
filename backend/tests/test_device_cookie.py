@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import auth
+import database
 import middleware
 
 GOOD = "a-long-passphrase"
@@ -87,7 +88,9 @@ def test_under_attack_a_browser_that_logged_in_before_gets_in(client, owner, fro
     assert login(client, GOOD, cookie=cookie).status_code == 200
 
 
-def test_the_cookie_of_another_account_does_not_count(client, owner, from_address):
+def test_the_cookie_of_another_account_does_not_count(client, db_session, owner, from_address):
+    db_session.add(database.SystemSetting(key="registration_enabled", value="true"))  # The admin has opened it
+    db_session.commit()
     body = {"email": "other@example.com", "password": GOOD, "display_name": "Other"}
     from_address("192.0.2.8")
     cookie = device_cookie(client.post("/api/auth/register", json=body))
