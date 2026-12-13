@@ -186,3 +186,18 @@ def test_an_admin_is_told_which_settings_are_not_applied(client, admin_user, pol
     assert refused.status_code == 400
     assert refused.json()["error"] == "The policy was not saved: Ravel does not apply these settings: guard_slm.enabled"
     assert client.get("/api/policy", headers=headers).json()["yaml"] == policy_engine.DEFAULT_POLICY
+
+
+def test_a_read_only_policy_file_saved_by_an_earlier_version_does_not_stop_the_server_starting(policy_file, caplog):
+    policy_file.parent.mkdir()
+    policy_file.write_text(OLD_DEFAULT)
+    policy_file.chmod(0o444)
+    try:
+        policy_engine.init_policy()
+    finally:
+        policy_file.chmod(0o644)
+    assert config.GUARD_CONFIDENCE_THRESHOLD == 0.55
+    assert policy_file.read_text() == OLD_DEFAULT
+    assert f"Ravel does not apply these settings in {policy_file}, and could not remove them" in caplog.text
+    assert NOT_APPLIED in caplog.text
+    assert "Remove these from the file by hand" in caplog.text
