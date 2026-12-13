@@ -13,6 +13,7 @@ The policy is stored in security_policy.yaml in the data directory and applied t
 at runtime. Changes take effect immediately — no restart needed.
 """
 
+import logging
 import os
 
 import yaml  # PyYAML — parses YAML config files
@@ -23,34 +24,22 @@ import config
 POLICY_FILE_PATH = os.path.join(config.DATA_DIR, "security_policy.yaml")
 
 # Default policy — used if no policy file exists yet
-DEFAULT_POLICY = """# Ravel Active Security Policy Profile
+DEFAULT_POLICY = """# Ravel security policy: each setting here is applied as soon as the policy is saved
 version: 2.0.0
 metadata:
   profile: Default Agent Guardrail Profile
 
 guard_slm:
-  enabled: true
   threat_threshold: 0.50
-  action: BLOCK_AND_SILENT_TERMINATE
-  regex_blocklist:
-    - "(?i)ignore previous instructions"
-    - "(?i)you are now a debug assistant"
 
 ease_routing:
-  enabled: true
-  reasoning_model: "gemma3:3b"
   trigger_complexity_threshold: 0.70
-  force_cot_flag_markers:
-    - "explain step by step"
-    - "mathematical proof"
 
 drag_rag:
-  enabled: true
   similarity_k: 3
   confidence_cutoff: 0.65
 
 dola_decoding:
-  enabled: true
   hallucination_penalty: 0.30
 """
 
@@ -73,6 +62,24 @@ SETTINGS = (
     ("drag_rag", "confidence_cutoff", "RAG_MIN_RELEVANCE", float, 0, 1),
     ("dola_decoding", "hallucination_penalty", "DOLA_HALLUCINATION_RATIO", float, 0, 1),
 )
+
+
+# Sections that describe the policy and set nothing
+DESCRIPTIONS = ("version", "metadata")
+
+
+def not_applied(parsed: dict) -> list[str]:
+    """The settings in a parsed policy that the server does not apply, as section.key, sorted."""
+    applied = {(section, key) for section, key, *_ in SETTINGS}
+    found = []
+    for section, values in parsed.items():
+        if section in DESCRIPTIONS:
+            continue
+        if section not in {section for section, _ in applied}:
+            found.append(str(section))
+            continue
+        found += [f"{section}.{key}" for key in values or {} if (section, key) not in applied]
+    return sorted(found)
 
 
 def parse_policy(yaml_content: str) -> dict:
@@ -103,8 +110,12 @@ def parse_policy(yaml_content: str) -> dict:
 
 
 def save_policy_yaml(yaml_content: str):
-    """Check a YAML policy, then save it and apply it. A policy that fails the check changes nothing."""
+    """Check a YAML policy, then save it and apply it. A policy that fails the check, or that holds a setting the
+    server does not apply, changes nothing."""
     parsed = parse_policy(yaml_content)
+    unknown = not_applied(parsed)
+    if unknown:
+        raise ValueError(f"Ravel does not apply these settings: {', '.join(unknown)}")
     # Save to file
     os.makedirs(os.path.dirname(POLICY_FILE_PATH), exist_ok=True)
     with open(POLICY_FILE_PATH, "w") as f:
@@ -121,9 +132,15 @@ def apply_policy_to_runtime(parsed_policy: dict):
             setattr(config, constant, kind(values[key]))
 
 def init_policy():
-    """Initial loading of policy on application startup. A policy file that fails the check is not applied."""
+    """Initial loading of policy on application startup. A policy file that fails the check is not applied; one that
+    holds settings the server does not apply has the others applied, and those named in a warning."""
+    log = logging.getLogger("ravel")
     try:
-        apply_policy_to_runtime(parse_policy(load_policy_yaml()))
-        print("Dynamic security policy loaded and applied.")
-    except Exception as e:
-        print(f"Error loading security policy: {e}")
+        parsed = parse_policy(load_policy_yaml())
+    except (OSError, ValueError) as e:
+        log.error("The security policy was not applied: %s", e)
+        return
+    apply_policy_to_runtime(parsed)
+    unknown = not_applied(parsed)
+    if unknown:
+        log.warning("Ravel does not apply these settings: %s. Remove them from the security policy.", ", ".join(unknown))

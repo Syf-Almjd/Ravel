@@ -1258,7 +1258,7 @@ async def update_policy(req: PolicySaveRequest, user: database.User = Depends(re
         policy_engine.save_policy_yaml(req.yaml)
         return {"status": "success", "message": "Policy hot-reloaded successfully"}
     except Exception as e:
-        return JSONResponse(status_code=400, content={"error": f"Invalid YAML configuration: {str(e)}"})
+        return JSONResponse(status_code=400, content={"error": f"The policy was not saved: {e}"})
 
 
 # ─── Static Files & SPA Fallback (Frontend) ────────────────
