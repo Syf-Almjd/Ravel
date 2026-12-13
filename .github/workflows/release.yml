@@ -171,7 +171,7 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.verify.outputs.version }}
-        run: npm publish "npm/ravel-security-$VERSION.tgz" --provenance --access public
+        run: npm publish "./npm/ravel-security-$VERSION.tgz" --provenance --access public  # "./": without it npm reads "npm/…" as a GitHub repository
 
   pypi:
     name: Publish to PyPI
