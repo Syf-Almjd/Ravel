@@ -8,7 +8,6 @@ const DEFAULT_SETTINGS = {
 export const useStore = () => {
   const settings = useState<any>('settings', () => ({ ...DEFAULT_SETTINGS }))
   const conversations = useState<any[]>('conversations', () => [])
-  const apiKeys = useState<any[]>('api_keys', () => [])
   const templates = useState<any[]>('templates', () => [])
   // The models the server lets this account choose, its default first (GET /api/models)
   const models = useState<{ default: string, allowed: string[] }>('models', () => ({ default: '', allowed: [] }))
@@ -27,47 +26,6 @@ export const useStore = () => {
     settings.value = { ...settings.value, ...newSettings }
     if (import.meta.client) {
       localStorage.setItem('ravel_settings', JSON.stringify(settings.value))
-    }
-  }
-
-  // API Keys
-  const fetchApiKeys = async () => {
-    try {
-      // For mock keys as in phase 1 (or backend implementation if available)
-      const savedKeys = localStorage.getItem('ravel_api_keys')
-      if (savedKeys) {
-        apiKeys.value = JSON.parse(savedKeys)
-      } else {
-        apiKeys.value = [
-          { id: 'key_1', name: 'Production Agent API', key: 'rv_live_8f3d8a9e4b2c1d0f5e7a', createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(), active: true },
-          { id: 'key_2', name: 'Red Team Testing Key', key: 'rv_test_4c9b2e1a0f8d7e6c5b3a', createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(), active: true }
-        ]
-        localStorage.setItem('ravel_api_keys', JSON.stringify(apiKeys.value))
-      }
-    } catch (err) {
-      console.warn('Failed to load api keys:', err)
-    }
-  }
-
-  const createApiKey = (name: string) => {
-    const key = {
-      id: 'key_' + Math.random().toString(36).substring(2, 9),
-      name: name || 'Unnamed Key',
-      key: 'rv_live_' + Array.from({ length: 20 }, () => Math.floor(Math.random() * 16).toString(16)).join(''),
-      createdAt: new Date().toISOString(),
-      active: true
-    }
-    apiKeys.value.unshift(key)
-    if (import.meta.client) {
-      localStorage.setItem('ravel_api_keys', JSON.stringify(apiKeys.value))
-    }
-    return key
-  }
-
-  const revokeApiKey = (id: string) => {
-    apiKeys.value = apiKeys.value.filter(k => k.id !== id)
-    if (import.meta.client) {
-      localStorage.setItem('ravel_api_keys', JSON.stringify(apiKeys.value))
     }
   }
 
@@ -217,16 +175,12 @@ export const useStore = () => {
   return {
     settings,
     conversations,
-    apiKeys,
     templates,
     models,
     fetchModels,
     checkModelServer,
     chosenModel,
     updateSettings,
-    fetchApiKeys,
-    createApiKey,
-    revokeApiKey,
     fetchTemplates,
     fetchConversations,
     sortedConversations,

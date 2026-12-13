@@ -89,6 +89,14 @@ from telemetry.metrics import (
     reset_stats,
 )
 
+# The server's own messages go to the "ravel" logger, shown from INFO up on standard error
+log = logging.getLogger("ravel")
+if not log.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.INFO)
+
 # ─── Pipeline Assembly ───────────────────────────────────────
 
 pipeline = Pipeline()
@@ -110,7 +118,8 @@ request_history: list[tuple[str, dict]] = []
 
 def prepare_database():
     """Create the tables, seed the built-in templates and make the admin account the deployment names."""
-    # 1. Initialize Database
+    # 1. Initialize Database, in the data directory the deployment names, once its files are there
+    config.check_data_dir()
     database.init_db()
 
     # 2. Seed built-in templates from templates.json on first startup
@@ -136,9 +145,9 @@ def prepare_database():
                     )
                     db.add(new_tpl)
             db.commit()
-            print("  Built-in templates seeded successfully.")
-    except Exception as e:
-        print("  Error seeding templates:", e)
+            log.info("Built-in templates seeded.")
+    except Exception:
+        log.exception("The built-in templates could not be seeded")
     finally:
         db.close()
 
@@ -147,9 +156,9 @@ def prepare_database():
     try:
         admin_email, admin_password = os.environ.get("RAVEL_ADMIN_EMAIL"), os.environ.get("RAVEL_ADMIN_PASSWORD")
         if auth.ensure_admin(db, admin_email, admin_password):
-            print("  Admin account created from RAVEL_ADMIN_EMAIL.")
+            log.info("Admin account created from RAVEL_ADMIN_EMAIL.")
         elif not admin_email and not admin_password:
-            logging.getLogger("ravel").warning(
+            log.warning(
                 "RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD are not set, so no admin account is made at startup."
             )
     finally:
@@ -159,21 +168,16 @@ def prepare_database():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup/shutdown lifecycle."""
-    print("╔══════════════════════════════════════════╗")
-    print("║            Ravel v2.0 Starting           ║")
-    print("╚══════════════════════════════════════════╝")
+    log.info("Ravel %s starting", app.version)
 
     # The database work and the admin's password hash are done in a worker thread, like a request's
     await run_in_threadpool(prepare_database)
 
     policy_engine.init_policy()
-    print(f"  SLM Backend:  {config.OLLAMA_BASE_URL}")
-    print(f"  Model:        {config.MODEL_NAME}")
-    print(f"  Dashboard:    http://localhost:{config.PORT}")
-    print()
+    log.info("Model server: %s", config.OLLAMA_BASE_URL)
     yield
     await slm.close()
-    print("Ravel shut down.")
+    log.info("Ravel shut down.")
 
 
 # ─── FastAPI App ─────────────────────────────────────────────
@@ -302,7 +306,6 @@ app.include_router(admin_router)
 
 class QueryRequest(BaseModel):
     query: str = Field(max_length=config.MAX_PROMPT_CHARS)
-    bypass_guard: bool = False  # For benchmarking: skip safety layers
     model_name: str | None = None
 
 
@@ -361,9 +364,13 @@ class BenchmarkRequest(BaseModel):
 
 # ─── API Routes ──────────────────────────────────────────────
 
-def append_to_history(
-    user_id: str, req_prompt: str, res_text: str, metrics: dict, token_stats: list | None = None
-):
+def stage_times(stage_lats: dict) -> dict:
+    """Each stage's measured time in ms, rounded; None for a stage that did not run (disabled, or after a block)."""
+    names = {"sanitizer_ms": "sanitizer", "guard_slm_ms": "guard", "ease_ms": "ease", "drag_ms": "drag", "dola_ms": "dola"}
+    return {key: None if stage not in stage_lats else round(stage_lats[stage], 2) for key, stage in names.items()}
+
+
+def append_to_history(user_id: str, req_prompt: str, res_text: str, metrics: dict):
     """Helper to keep telemetry and request history logs updated."""
     telemetry_data.append((user_id, metrics))
     request_history.append((user_id, {
@@ -371,7 +378,6 @@ def append_to_history(
         "prompt": req_prompt,
         "response": res_text,
         "metrics": metrics,
-        "token_stats": token_stats or []
     }))
 
     if len(telemetry_data) > 500:
@@ -457,24 +463,13 @@ async def answer_query(req: QueryRequest, user: database.User):
 
     # Calculate metrics for telemetry list
     stage_lats = res["pipeline_trace"]["stage_latencies_ms"]
-    guard_slm_ms = stage_lats.get("guard", 0.0)
-    ease_ms = stage_lats.get("ease", 0.0)
-    drag_ms = stage_lats.get("drag", 0.0)
-    dola_ms = stage_lats.get("dola", 0.0)
     total_latency_ms = res["pipeline_trace"]["total_latency_ms"]
-    sanitizer_ms = stage_lats.get("sanitizer", 0.0)
-    inference_ms = stage_lats.get("inference", 0.0)
-    ttft_ms = sanitizer_ms + guard_slm_ms + ease_ms + (inference_ms * 0.1)
 
     metrics = {
-        "ttft_ms": round(ttft_ms, 2),
-        "guard_slm_ms": round(guard_slm_ms, 2),
-        "ease_ms": round(ease_ms, 2),
-        "drag_ms": round(drag_ms, 2),
-        "dola_ms": round(dola_ms, 2),
+        **stage_times(stage_lats),
         "total_latency_ms": round(total_latency_ms, 2),
         "ris_score": round(res["ris_score"] / 100.0, 2),
-        "safeguarded": not req.bypass_guard,
+        "safeguarded": True,
         "applied_cot": res["route"] == "COT",
         "blocked": res["blocked"]
     }
@@ -511,7 +506,7 @@ async def answer_raw_query(req: QueryRequest, user: database.User):
     res = ctx.to_response()
 
     metrics = {
-        "ttft_ms": round(latency_ms * 0.1, 2),
+        "sanitizer_ms": 0.0,
         "guard_slm_ms": 0.0,
         "ease_ms": 0.0,
         "drag_ms": 0.0,
@@ -547,9 +542,9 @@ async def run_memory_extraction_task(
             await run_in_threadpool(
                 database.in_session, save_memories_from_chat, user_id, extracted, template_id, conversation_id
             )
-            print(f"  [Memory] Extracted and saved {len(extracted)} memories for user {user_id}")
-    except Exception as e:
-        print(f"  [Memory] Background extraction failed: {e}")
+            log.info("Memories taken from a chat: %d", len(extracted))
+    except Exception:
+        log.exception("Memory extraction failed")
 
 
 def save_memories_from_chat(db, user_id: str, extracted: list, template_id: str, conversation_id: str):
@@ -630,7 +625,7 @@ def start_chat_turn(db, req: ChatRequest, user: database.User) -> tuple[str, str
 
 
 def save_chat_turn(
-    db, req: ChatRequest, user_id: str, res: dict, metrics: dict, token_stats: list, guard_slm_ms: float
+    db, req: ChatRequest, user_id: str, res: dict, metrics: dict, guard_slm_ms: float | None
 ) -> bool:
     """The database work after the model answered: save the answer and the request log, and the threat if the prompt
     was blocked. Returns whether memories are to be taken from this chat: the deployment and the admin both allow it."""
@@ -643,7 +638,6 @@ def save_chat_turn(
         sender="assistant",
         text=res["response"],
         metrics=json.dumps(metrics),
-        token_stats=json.dumps(token_stats),
         created_at=datetime.now(UTC)
     )
     db.add(new_assistant_msg)
@@ -657,7 +651,6 @@ def save_chat_turn(
         prompt=req.prompt,
         response=res["response"],
         metrics=json.dumps(metrics),
-        token_stats=json.dumps(token_stats),
         created_at=datetime.now(UTC)
     )
     db.add(req_log)
@@ -739,22 +732,11 @@ async def answer_chat(req: ChatRequest, background_tasks: BackgroundTasks, user:
 
     # Compute metrics for chat.js
     stage_lats = res["pipeline_trace"]["stage_latencies_ms"]
-    guard_slm_ms = stage_lats.get("guard", 0.0)
-    ease_ms = stage_lats.get("ease", 0.0)
-    drag_ms = stage_lats.get("drag", 0.0)
-    dola_ms = stage_lats.get("dola", 0.0)
+    guard_slm_ms = stage_lats.get("guard")
     total_latency_ms = res["pipeline_trace"]["total_latency_ms"]
 
-    sanitizer_ms = stage_lats.get("sanitizer", 0.0)
-    inference_ms = stage_lats.get("inference", 0.0)
-    ttft_ms = sanitizer_ms + guard_slm_ms + ease_ms + (inference_ms * 0.1)
-
     metrics = {
-        "ttft_ms": round(ttft_ms, 2),
-        "guard_slm_ms": round(guard_slm_ms, 2),
-        "ease_ms": round(ease_ms, 2),
-        "drag_ms": round(drag_ms, 2),
-        "dola_ms": round(dola_ms, 2),
+        **stage_times(stage_lats),
         "total_latency_ms": round(total_latency_ms, 2),
         "ris_score": round(res["ris_score"] / 100.0, 2),
         "safeguarded": guard_on,
@@ -762,23 +744,11 @@ async def answer_chat(req: ChatRequest, background_tasks: BackgroundTasks, user:
         "blocked": res["blocked"]
     }
 
-    # Generate some mock token stats if dola is enabled to satisfy token bubble UI
-    token_stats = []
-    if req.enable_dola and not res["blocked"] and ctx.slm_response:
-        words = ctx.slm_response.split()[:12]
-        import random
-        for idx, word in enumerate(words):
-            token_stats.append({
-                "token": word,
-                "contrasted_prob": random.uniform(0.7, 0.99) if idx % 4 != 0 else random.uniform(0.1, 0.6),
-                "adjusted_by_dola": idx % 4 == 0
-            })
-
     extract = await run_in_threadpool(
-        database.in_session, save_chat_turn, req, user_id, res, metrics, token_stats, guard_slm_ms
+        database.in_session, save_chat_turn, req, user_id, res, metrics, guard_slm_ms
     )
 
-    append_to_history(user_id, req.prompt, res["response"], metrics, token_stats)
+    append_to_history(user_id, req.prompt, res["response"], metrics)
 
     # Trigger background memory extraction if the deployment and the admin's setting both allow it
     if extract:
@@ -794,7 +764,6 @@ async def answer_chat(req: ChatRequest, background_tasks: BackgroundTasks, user:
     return {
         "response": res["response"],
         "metrics": metrics,
-        "token_stats": token_stats
     }
 
 
@@ -1092,17 +1061,12 @@ def get_conversation_messages(conv_id: str, user = Depends(require_auth), db = D
             met = json.loads(m.metrics) if m.metrics else None
         except Exception:
             met = None
-        try:
-            ts = json.loads(m.token_stats) if m.token_stats else []
-        except Exception:
-            ts = []
 
         result.append({
             "id": m.id,
             "sender": m.sender,
             "text": m.text,
             "metrics": met,
-            "token_stats": ts,
             "timestamp": m.created_at.isoformat() if m.created_at else ""
         })
     return result
@@ -1137,7 +1101,7 @@ async def model_server_reachable() -> bool:
 async def health_check():
     """Health check endpoint, open to everyone. Asks the configured model server, and no other address.
     It uses no database connection, so it answers while every connection is in use. GET /api/models names the models."""
-    return {"status": "healthy", "ollama_connected": await model_server_reachable()}
+    return {"status": "healthy", "version": app.version, "ollama_connected": await model_server_reachable()}
 
 
 @app.get("/api/telemetry")
@@ -1292,16 +1256,13 @@ async def update_policy(req: PolicySaveRequest, user: database.User = Depends(re
         policy_engine.save_policy_yaml(req.yaml)
         return {"status": "success", "message": "Policy hot-reloaded successfully"}
     except Exception as e:
-        return JSONResponse(status_code=400, content={"error": f"Invalid YAML configuration: {str(e)}"})
+        return JSONResponse(status_code=400, content={"error": f"The policy was not saved: {e}"})
 
 
 # ─── Static Files & SPA Fallback (Frontend) ────────────────
 
 nuxt_output_path = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "../frontend/.output/public")
-)
-old_frontend_path = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), config.FRONTEND_DIR)
 )
 
 # Custom 404 handler that preserves JSON responses for all /api routes
@@ -1320,9 +1281,6 @@ async def not_found_exception_handler(request: Request, exc: Exception):
     index_path = os.path.join(nuxt_output_path, "index.html")
     if os.path.exists(index_path):
         return FileResponse(index_path)
-    old_index = os.path.join(old_frontend_path, "index.html")
-    if os.path.exists(old_index):
-        return FileResponse(old_index)
     return JSONResponse(status_code=404, content={"detail": "Page not found"})
 
 # Mount static files folder if it exists
@@ -1358,10 +1316,6 @@ async def serve_nuxt_spa(fallback_path: str):
     index_path = os.path.join(nuxt_output_path, "index.html")
     if os.path.exists(index_path):
         return FileResponse(index_path)
-
-    old_index = os.path.join(old_frontend_path, "index.html")
-    if os.path.exists(old_index):
-        return FileResponse(old_index)
 
     return JSONResponse(
         status_code=404,

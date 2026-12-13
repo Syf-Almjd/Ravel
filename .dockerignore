@@ -2,6 +2,7 @@
 
 # Secrets and runtime data: the image starts with none, and the data volume holds what the server writes
 backend/data/.secret_key
+backend/data/security_policy.yaml
 backend/data/*.db
 backend/data/*.db-*
 backend/data/*.sqlite3

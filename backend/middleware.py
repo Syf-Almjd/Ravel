@@ -33,7 +33,7 @@ MIN_SECRET_CHARS = 32
 # The secret key signs tokens: whoever has it can sign a token for any account.
 # It comes from the RAVEL_JWT_SECRET environment variable, or from a file that only the server's user can read,
 # written on first run so that it survives restarts.
-SECRET_KEY_PATH = os.path.join(os.path.dirname(__file__), "data", ".secret_key")
+SECRET_KEY_PATH = os.path.join(config.DATA_DIR, ".secret_key")
 
 
 def load_or_create_secret(path: str = SECRET_KEY_PATH, environ=os.environ) -> str:
@@ -62,6 +62,8 @@ def load_or_create_secret(path: str = SECRET_KEY_PATH, environ=os.environ) -> st
     return secret
 
 
+# A server moved to a new data directory is refused before a new key is written there (config.check_data_dir)
+config.check_data_dir()
 JWT_SECRET = load_or_create_secret()
 
 
