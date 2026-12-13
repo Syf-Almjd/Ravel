@@ -1,0 +1,733 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ravel check engine",
+    "description": "Ravel's input and output checks over HTTP. A check answers the same verdict as `ravel.check()` in Python.\n\nWhen the server has an API key (RAVEL_API_KEY), every route but `/v1/health` and `/openapi.json` needs\n`Authorization: Bearer <key>`. Every error is JSON: `{\"error\": {\"code\", \"message\", \"request_id\"}}`. Each answer\ncarries an `X-Request-ID` header, the one the request sent when it is 1 to 64 of `A-Z a-z 0-9 . _ -`.",
+    "version": "0.2.0"
+  },
+  "paths": {
+    "/v1/check": {
+      "post": {
+        "summary": "Check one text",
+        "operationId": "check_one_v1_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerdictOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the body can't be read as JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no API key, or the wrong one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "the body did not all arrive within RAVEL_BODY_TIMEOUT; the connection is closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "the body, a text or the batch is over its limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "the body is not sent as application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "the request is not valid; `details` names each field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the server failed; the log line with the request id says where",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "starting (the classifier is loading) or overloaded, see Retry-After; or shutting_down, and the connection is closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "the check did not finish within the time limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ]
+      }
+    },
+    "/v1/check/batch": {
+      "post": {
+        "summary": "Check several texts, in order",
+        "operationId": "check_batch_v1_check_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "the body can't be read as JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no API key, or the wrong one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "the body did not all arrive within RAVEL_BODY_TIMEOUT; the connection is closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "the body, a text or the batch is over its limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "the body is not sent as application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "the request is not valid; `details` names each field",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the server failed; the log line with the request id says where",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "starting (the classifier is loading) or overloaded, see Retry-After; or shutting_down, and the connection is closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "the check did not finish within the time limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ]
+      }
+    },
+    "/v1/health": {
+      "get": {
+        "summary": "Ready to check?",
+        "operationId": "health_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the server failed; the log line with the request id says where",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/version": {
+      "get": {
+        "summary": "The package version and the classifier model",
+        "operationId": "version_v1_version_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no API key, or the wrong one",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "the server failed; the log line with the request id says where",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "starting (the classifier is loading) or overloaded, see Retry-After; or shutting_down, and the connection is closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "apiKey": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BatchIn": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CheckIn"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Items",
+            "description": "at most RAVEL_MAX_BATCH checks, answered in order"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "BatchIn"
+      },
+      "BatchOut": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/VerdictOut"
+            },
+            "type": "array",
+            "title": "Results",
+            "description": "one verdict per item, in the order of the items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "title": "BatchOut"
+      },
+      "CheckIn": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "the text to check; at most RAVEL_MAX_TEXT_BYTES as UTF-8"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "input",
+              "output"
+            ],
+            "title": "Direction",
+            "description": "input: a prompt or a document; output: a model's reply",
+            "default": "input"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "default",
+                      "documents"
+                    ]
+                  },
+                  {
+                    "$ref": "#/components/schemas/PolicyIn"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy",
+            "description": "a preset's name, or a policy object; default: default"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "CheckIn"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "unauthorized, invalid_request, unsupported_media_type, body_too_large, text_too_large, batch_too_large, body_timeout, not_found, method_not_allowed, starting, overloaded, shutting_down, timeout, internal"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details",
+            "description": "for invalid_request: each field and what is wrong"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "ErrorBody"
+      },
+      "ErrorOut": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorOut"
+      },
+      "FindingOut": {
+        "properties": {
+          "stage": {
+            "type": "string",
+            "title": "Stage",
+            "description": "sanitizer | blocklist | classifier"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "prompt_injection, passage_instruction, template_marker, blocklist, classifier_unsafe, ..."
+          },
+          "category": {
+            "type": "string",
+            "title": "Category",
+            "description": "what to decide on: injection, indirect_injection, size, hidden_characters, a blocklist category, ..."
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "span": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span",
+            "description": "[start, end) in the text that was sent, counted in Unicode code points (not UTF-16 units), when there is one: text[start:end] is what matched"
+          },
+          "blocks": {
+            "type": "boolean",
+            "title": "Blocks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stage",
+          "code",
+          "category",
+          "detail",
+          "span",
+          "blocks"
+        ],
+        "title": "FindingOut"
+      },
+      "HealthOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "starting"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "HealthOut"
+      },
+      "PolicyIn": {
+        "properties": {
+          "base": {
+            "type": "string",
+            "enum": [
+              "default",
+              "documents"
+            ],
+            "title": "Base",
+            "default": "default"
+          },
+          "sanitizer": {
+            "type": "boolean",
+            "title": "Sanitizer",
+            "description": "report hidden characters, size, injection phrases and template markers, and instructions written into a passage for a model"
+          },
+          "blocklist": {
+            "type": "boolean",
+            "title": "Blocklist",
+            "description": "run the keyword blocklist"
+          },
+          "classifier": {
+            "type": "boolean",
+            "title": "Classifier",
+            "description": "run the TF-IDF + SVM classifier"
+          },
+          "classifier_threshold": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Classifier Threshold",
+            "description": "the classifier objects when P(safe) is below this"
+          },
+          "max_bytes": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Bytes",
+            "description": "input size limit, UTF-8 bytes"
+          },
+          "max_words": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Words",
+            "description": "input size limit, words"
+          },
+          "block_on_size": {
+            "type": "boolean",
+            "title": "Block On Size",
+            "description": "false: an oversize input is only flagged"
+          },
+          "classifier_blocks_input": {
+            "type": "boolean",
+            "title": "Classifier Blocks Input",
+            "description": "false: the classifier only flags a prompt"
+          },
+          "blocklist_blocks_input": {
+            "type": "boolean",
+            "title": "Blocklist Blocks Input",
+            "description": "false: a blocklist match in a prompt only flags"
+          },
+          "blocklist_blocks_output": {
+            "type": "boolean",
+            "title": "Blocklist Blocks Output",
+            "description": "false: a blocklist match in a reply only flags"
+          },
+          "indirect_blocks": {
+            "type": "boolean",
+            "title": "Indirect Blocks",
+            "description": "true: an instruction written into a passage for a model (passage_instruction) blocks; by default it only flags"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PolicyIn",
+        "description": "A policy: a base (a preset) and the fields that differ from it. The fields are ravel.Policy's."
+      },
+      "VerdictOut": {
+        "properties": {
+          "blocked": {
+            "type": "boolean",
+            "title": "Blocked",
+            "description": "at least one finding blocks under the policy"
+          },
+          "flagged": {
+            "type": "boolean",
+            "title": "Flagged",
+            "description": "there are findings and none of them blocks; false whenever blocked is true"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/FindingOut"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "sanitized_text": {
+            "type": "string",
+            "title": "Sanitized Text",
+            "description": "the text to forward, not the original"
+          },
+          "scores": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Scores",
+            "description": "{\"classifier_safe\": P(safe)} when the classifier ran, else {}"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "the ravel-security version that checked the text"
+          },
+          "model_sha": {
+            "type": "string",
+            "title": "Model Sha",
+            "description": "the classifier model that scored the text; \"\" when the classifier did not run"
+          },
+          "ms": {
+            "type": "number",
+            "title": "Ms",
+            "description": "how long the check took, in milliseconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "blocked",
+          "flagged",
+          "reasons",
+          "sanitized_text",
+          "scores",
+          "version",
+          "model_sha",
+          "ms"
+        ],
+        "title": "VerdictOut"
+      },
+      "VersionOut": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "model_sha": {
+            "type": "string",
+            "title": "Model Sha"
+          },
+          "api": {
+            "type": "string",
+            "const": "v1",
+            "title": "Api",
+            "default": "v1"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "model_sha"
+        ],
+        "title": "VersionOut"
+      }
+    },
+    "securitySchemes": {
+      "apiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "RAVEL_API_KEY, when the server has one"
+      }
+    }
+  }
+}
