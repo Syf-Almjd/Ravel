@@ -281,3 +281,14 @@ def test_a_long_run_of_letters_is_read_in_time_in_proportion_to_its_length(text)
     check(text, policy=Policy(block_on_size=False, blocklist=False, classifier=False))
     took = time.perf_counter() - started
     assert took < 1.0, f"{took:.2f} s"
+
+
+@pytest.mark.parametrize("text", ["system:youare" * 20_000, "forget instructions " * 20_000 + "\u200b"])
+def test_many_matches_are_reported_in_time_in_proportion_to_their_number(text):
+    # Each match is compared with the ones already found, in the same or another view, so that it is reported once;
+    # that must not compare it with every one of them.
+    started = time.perf_counter()
+    v = check(text, policy=Policy(block_on_size=False, blocklist=False, classifier=False))
+    took = time.perf_counter() - started
+    assert len([f for f in v.reasons if f.code == "prompt_injection"]) == 20_000
+    assert took < 1.0, f"{took:.2f} s"
