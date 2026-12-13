@@ -79,7 +79,7 @@
         <div class="section-title-block">
           <span class="section-tag">Zero Trust Processing</span>
           <h2 class="section-title">7-Stage Guardrail Pipeline</h2>
-          <p class="section-subtitle">Every prompt goes through these stages. Each stage's time is measured for every request and shown in the chat's diagnostics and on the dashboard.</p>
+          <p class="section-subtitle">A prompt goes through these stages until one refuses it. Each stage that runs is timed: the chat's diagnostics and the Security page's request trace show each stage's time, and the dashboard shows the total.</p>
         </div>
 
         <div class="pipeline-wrapper">

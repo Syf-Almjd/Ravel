@@ -94,3 +94,10 @@ test('the landing page says hidden characters are removed and flagged, not refus
   assert.equal(/hidden characters[^.;]*are refused/i.test(page), false)
   assert.match(page, /Hidden characters are removed from a prompt and flagged; prompts with injection phrases, blocklisted requests or a high classifier score are refused before the model is asked/)
 })
+
+test('the landing page says the dashboard shows only the total time', () => {
+  const page = source('pages/index.vue')
+  assert.equal(page.includes("time is measured for every request and shown in the chat's diagnostics and on the dashboard"), false)
+  assert.match(page, /the dashboard shows the total/)
+  assert.equal(source('pages/dashboard.vue').match(/metrics\?\.(sanitizer|guard_slm|ease|drag|dola)_ms/), null)
+})
