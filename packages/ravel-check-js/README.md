@@ -49,7 +49,7 @@ const reply = await ravel.check(answer, { direction: "output" }).catch(failClose
 `direction` is `"input"` (the default) or `"output"`. `policy` takes one of two forms:
 
 - a preset, `"default"` or `"documents"`;
-- an object with an optional `base` preset and the fields of `ravel.Policy` that differ from it, such as `{ base: "documents", classifier_threshold: 0.3 }`.
+- an object with an optional `base` preset and the fields of `ravel.Policy` that differ from it, such as `{ base: "documents", classifier_threshold: 0.3 }`, or `{ base: "documents", indirect_blocks: true }` to block on an instruction written into a passage for a model (category `indirect_injection`), which both presets only flag.
 
 A misspelt field is a compile error, and the server refuses it as well.
 
@@ -63,7 +63,7 @@ A misspelt field is a compile error, and the server refuses it as well.
 
 A finding's `detail` can quote the text, so don't log it.
 
-**Spans.** `span` is `[start, end)` in `sanitized_text`, counted in Unicode code points, as the server and Python count. A JavaScript string counts UTF-16 units, and the two differ once an emoji or another character outside the Basic Multilingual Plane comes first. The client adds `spanUtf16`, the same place in UTF-16 units, so `verdict.sanitized_text.slice(...finding.spanUtf16)` is the text the finding is about. Both are `null` for a finding with no place.
+**Spans.** `span` is `[start, end)` in the text you sent, not in `sanitized_text`, counted in Unicode code points, as the server and Python count. A JavaScript string counts UTF-16 units, and the two differ once an emoji or another character outside the Basic Multilingual Plane comes first. The client adds `spanUtf16`, the same place in UTF-16 units, so `text.slice(...finding.spanUtf16)` is what matched. Both are `null` for a finding with no place.
 
 ### checkMany
 

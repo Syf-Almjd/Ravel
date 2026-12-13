@@ -228,7 +228,7 @@ Every failure is a typed error, and every one of them is a `RavelError` with a `
 
 A wrong argument is a `TypeError`. A call cancelled through its `AbortSignal` rejects with the signal's reason. The client does not follow redirects, so a text is never sent on to another address. No error carries the checked text, and the API key is kept in a private field, so printing the client doesn't show it. Every optional option also takes `undefined`, so `apiKey: process.env.RAVEL_API_KEY` compiles with `exactOptionalPropertyTypes` on.
 
-Each finding has `span`, in code points as the server sends it, and `spanUtf16`, the same place in UTF-16 units: `verdict.sanitized_text.slice(...finding.spanUtf16)` is the text it is about.
+Each finding has `span`, in code points as the server sends it, and `spanUtf16`, the same place in UTF-16 units: `text.slice(...finding.spanUtf16)` is what matched, where `text` is the text you sent.
 
 ## Policies
 
