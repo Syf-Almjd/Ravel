@@ -1,5 +1,7 @@
 # RAVEL v2.0 — Runtime Security Platform for AI Agents
 
+> **Note:** this is the original design document. Parts of it describe plans that were not built, or were built differently (for example, there is no PostgreSQL support, DoLa does not contrast the model's layers, and no latency figures have been measured). The [README](README.md) describes what the code does.
+
 > **"Not just a guardrail — a full-stack immune system for LLMs."**
 
 ---

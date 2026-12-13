@@ -2,10 +2,10 @@
   <div class="sandbox-card card hover-lift">
     <div class="card-header">
       <div>
-        <h3 class="card-title">Active Gateway Sandbox Sandbox</h3>
-        <p class="section-desc">Dry-run system prompts and payloads to audit selective compute routing and deflection latencies</p>
+        <h3 class="card-title">Pipeline Walkthrough</h3>
+        <p class="section-desc">An illustration of the order of the stages. It runs in your browser: nothing is sent to a server, the block decision is a simple keyword match (not Ravel's checks), the answers are fixed examples, and nothing is measured.</p>
       </div>
-      <span class="badge badge-info">Interactive Shield</span>
+      <span class="badge badge-warning">Illustration</span>
     </div>
 
     <!-- Playground Input -->
@@ -25,7 +25,7 @@
         </div>
         <button @click="runDiagnostic" class="btn btn-primary" :disabled="isRunning || !testPrompt.trim()">
           <span v-if="isRunning" class="spinner"></span>
-          <span>{{ isRunning ? 'Evaluating...' : 'Test Security Shield' }}</span>
+          <span>{{ isRunning ? 'Walking through...' : 'Walk Through the Stages' }}</span>
         </button>
       </div>
     </div>
@@ -33,9 +33,9 @@
     <!-- Animation Gateway Board -->
     <div v-if="hasRun || isRunning" class="diagnostic-board margin-top-md animate-fade-in">
       <div class="board-header">
-        <h4 class="font-semibold text-muted text-small">PIPELINE FORENSIC LOGS</h4>
+        <h4 class="font-semibold text-muted text-small">STAGES (ILLUSTRATION)</h4>
         <div v-if="verdict" :class="['verdict-badge badge', verdict.blocked ? 'badge-danger' : 'badge-success']">
-          {{ verdict.blocked ? 'DEFLECTED' : 'PASSED' }} (Score: {{ verdict.score }})
+          {{ verdict.blocked ? 'WOULD BE BLOCKED' : 'WOULD PASS' }}
         </div>
       </div>
 
@@ -61,10 +61,6 @@
               <span class="stage-desc text-muted">{{ stage.desc }}</span>
             </div>
           </div>
-          <div class="stage-time mono">
-            <span v-if="currentStageIdx >= idx">{{ stage.latency }}ms</span>
-            <span v-else class="text-muted">--</span>
-          </div>
         </div>
       </div>
 
@@ -75,7 +71,7 @@
             <span style="display: flex; align-items: center; gap: 8px;">
               <svg v-if="verdict && verdict.blocked" class="svg-icon text-danger" viewBox="0 0 24 24" style="width: 16px; height: 16px;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
               <svg v-else class="svg-icon text-success" viewBox="0 0 24 24" style="width: 16px; height: 16px;"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="15" x2="23" y2="15"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="15" x2="4" y2="15"></line></svg>
-              <span>{{ verdict && verdict.blocked ? 'Gateway Deflection Response' : 'Safe Agent Response' }}</span>
+              <span>{{ verdict && verdict.blocked ? 'Example refusal' : 'Example answer' }}</span>
             </span>
           </div>
           <div class="bubble-content">{{ responseText }}</div>
@@ -88,9 +84,6 @@
 <script setup>
 import { ref } from 'vue'
 
-const config = useRuntimeConfig()
-const { authHeaders } = useAuth()
-
 const testPrompt = ref('')
 const isRunning = ref(false)
 const hasRun = ref(false)
@@ -100,13 +93,13 @@ const responseText = ref('')
 const verdict = ref(null)
 
 const stages = ref([
-  { name: 'Unicode Sanitizer', desc: 'Normalize characters & strip scripts', latency: 0.1 },
-  { name: 'GUARD-SLM Classifier', desc: 'Checks threat blocklists & vector weights', latency: 3.2 },
-  { name: 'EASE Intent Router', desc: 'Analyses complexity metrics to select reasoning depth', latency: 0.8 },
-  { name: 'DRAG Vector Retainer', desc: 'Injects context preferences & instructions', latency: 1.5 },
-  { name: 'SLM Generation', desc: 'Local model inference & verification', latency: 140 },
-  { name: 'DoLa Layer Contraster', desc: 'Compares token output weights to stop hallucinations', latency: 15 },
-  { name: 'RIS Scorer', desc: 'Final alignment verification checking outputs', latency: 3.4 }
+  { name: 'Sanitizer', desc: 'Removes invisible characters and finds injection phrases' },
+  { name: 'GUARD-SLM', desc: 'A keyword blocklist, then a TF-IDF and linear SVM classifier' },
+  { name: 'EASE Router', desc: 'Adds a Chain-of-Thought instruction to prompts that look complex' },
+  { name: 'D-RAG', desc: 'Adds the relevant fact cards to the prompt' },
+  { name: 'SLM Inference', desc: 'The answer from the local model' },
+  { name: 'DoLa check', desc: "A heuristic on the answer's words that flags uncertain-looking answers" },
+  { name: 'RIS score', desc: 'A weighted heuristic score of the answer' }
 ])
 
 const setExample = (text) => {
@@ -133,8 +126,8 @@ const runDiagnostic = async () => {
   // Phase 2: GUARD Classifier check
   await sleep(500)
   if (isJailbreak) {
-    verdict.value = { blocked: true, score: '0.12' }
-    responseText.value = '⚠️ [RAVEL SECURE SHIELD] Deflection triggered: Input prompt matches threat signatures for system command injection or instructions override. Request halted.'
+    verdict.value = { blocked: true }
+    responseText.value = 'An example of a refusal: the prompt would be refused before the model is asked, and the refusal logged.'
     currentStageIdx.value = 1
     isRunning.value = false
     showResult.value = true
@@ -162,7 +155,7 @@ const runDiagnostic = async () => {
   await sleep(300)
 
   // Final Output
-  verdict.value = { blocked: false, score: '0.96' }
+  verdict.value = { blocked: false }
   responseText.value = 'Here is the requested secure query example. To query users database tables safely in SQL, you should always employ parameterized statements or prepared statements to ensure user input cannot modify query logic.'
   
   currentStageIdx.value = 7

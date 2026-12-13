@@ -1,18 +1,18 @@
 # Ravel: Enterprise Zero-Trust Security Gateway for LLM Agents
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![CI](https://github.com/Syf-Almjd/ravel_llm_security/actions/workflows/ci.yml/badge.svg)](https://github.com/Syf-Almjd/ravel_llm_security/actions/workflows/ci.yml)
+[![CI](https://github.com/Syf-Almjd/Ravel/actions/workflows/ci.yml/badge.svg)](https://github.com/Syf-Almjd/Ravel/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Nuxt 3 / Vue 3](https://img.shields.io/badge/frontend-Nuxt%203%20%7C%20Vue%203-00DC82.svg)](https://nuxt.com/)
+[![Nuxt 4 / Vue 3](https://img.shields.io/badge/frontend-Nuxt%204%20%7C%20Vue%203-00DC82.svg)](https://nuxt.com/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-> **Protect agents, tools, memory, RAG, and execution workflows — without sacrificing Small Language Model (SLM) latency.**
+> **Check the prompts sent to a small language model, and score its answers, without a second model call.**
 
 **Only need the checks?** Ravel's check engine is a package of its own, `ravel-security`. It comes as a Python library, an HTTP server with a Docker image, and a TypeScript client. Read [docs/engine.md](docs/engine.md). If you are a coding agent adding it to an app, follow [docs/for-agents.md](docs/for-agents.md).
 
-Ravel is an enterprise-grade runtime security platform designed specifically to safeguard autonomous AI agents and Small Language Models (SLMs). Traditional AI guardrails rely on secondary LLMs (LLM-as-a-judge) that introduce 200–500ms of latency, wiping out the speed advantage of SLMs. 
+Ravel is a runtime security platform for Small Language Models (SLMs) and the agents built on them. Many AI guardrails ask a second LLM to judge each request (LLM-as-a-judge), which adds a model call to every request.
 
-Ravel solves this through **Selective Compute Defense-in-Depth**: an ultra-fast, multi-stage pipeline that applies sub-millisecond heuristics and calibrated machine learning classifiers, conditionally invoking deep reasoning (Chain-of-Thought) and contrastive layer decoding (DoLa) only when risk or query complexity demands it.
+Ravel takes another approach, **Selective Compute Defense-in-Depth**: a multi-stage pipeline of heuristics and a calibrated classifier that runs before the model, asks the model to reason step by step (Chain-of-Thought) only when a query looks complex, and scores the answer afterwards.
 
 ---
 
@@ -20,38 +20,40 @@ Ravel solves this through **Selective Compute Defense-in-Depth**: an ultra-fast,
 
 ```mermaid
 flowchart LR
-    A[User Query] --> B[Sanitizer <1ms]
-    B --> C[GUARD-SLM <5ms]
+    A[User Query] --> B[Sanitizer]
+    B --> C[GUARD-SLM]
     C -->|Blocked| Z[Deflected Response]
-    C -->|Safe| D[EASE Router <2ms]
-    D -->|Direct / CoT| E[D-RAG Retrieval <15ms]
+    C -->|Safe| D[EASE Router]
+    D -->|Direct / CoT| E[D-RAG Retrieval]
     E --> F[SLM Inference]
-    F --> G[DoLa Contrasting <3ms]
-    G --> H[RIS Validation <3ms]
-    H --> I[Verified Output]
+    F --> G[DoLa check]
+    G --> H[RIS score]
+    H --> I[Scored Output]
 ```
 
 ### Defense-in-Depth Pipeline Layers
 
-| Stage | Component | Technical Mechanism | Latency SLA |
-|---|---|---|---|
-| **1** | **Sanitizer** | Strips zero-width Unicode characters, normalizes Cyrillic/Greek homoglyphs, defuses hidden markdown payloads. | `< 1 ms` |
-| **2** | **GUARD-SLM** | Calibrated Linear Support Vector Classifier (`LinearSVC` + `CalibratedClassifierCV`) on TF-IDF features with exact keyword blocklisting. | `< 5 ms` |
-| **3** | **EASE Router** | Entropy-Aware Selective Execution routing benign/simple queries directly and complex reasoning queries to Chain-of-Thought (CoT). | `< 2 ms` |
-| **4** | **D-RAG** | Distilled Retrieval-Augmented Generation with semantic relevance thresholding against ChromaDB vector embeddings. | `< 15 ms` |
-| **5** | **Inference Engine** | Low-latency local or remote inference loop (Ollama, vLLM, or custom endpoint). | Model dependent |
-| **6** | **DoLa Decoder** | Decoding by Contrasting Layers — contrasts mature vs. intermediate layers to reduce factual hallucinations. | `< 3 ms` |
-| **7** | **RIS Evaluator** | Reasoning Integrity Score computing semantic entailment, constraint fulfillment, and factuality (0.00–1.00). | `< 3 ms` |
+| Stage | Component | What it does |
+|---|---|---|
+| **1** | **Sanitizer** | Removes invisible (zero-width) characters, reads nine look-alike letters (six Cyrillic, three fullwidth) as English ones, finds known injection phrases and chat-template markers, and checks the input's size. |
+| **2** | **GUARD-SLM** | A keyword blocklist, then a calibrated linear SVM (`LinearSVC` + `CalibratedClassifierCV`) on TF-IDF features. |
+| **3** | **EASE Router** | Scores how complex a query looks (its length, questions, conditions, steps and clauses) and sends it to the model directly or with a Chain-of-Thought (CoT) prompt. |
+| **4** | **D-RAG** | Adds the fact cards from ChromaDB whose relevance to the query passes a threshold to the prompt. |
+| **5** | **Inference Engine** | The model's answer, from the Ollama server the deployment names. |
+| **6** | **DoLa check** | Named after Decoding by Contrasting Layers, but it does not contrast the model's layers. After the answer is generated, it counts the words that look uncertain (hedging words, numbers, long words), as Ollama returns no per-token probabilities, and flags the answer when too many are. |
+| **7** | **RIS score** | The Response Integrity Score, 0.00 to 1.00: the guard's verdict, the overlap of the answer's words with the fact cards, the DoLa check and the answer's length, weighted. It is a heuristic score, not a check of meaning. |
+
+Each stage's time is measured for every request and returned in `pipeline_trace.stage_latencies_ms`; this README states no figures for it.
 
 ---
 
 ## ✨ Enterprise Features
 
-- **Long-Term Agent Memory Bank**: Semantic vector memory with intra-batch deduplication, importance weighting (0.0–1.0), and portable Markdown export/import.
+- **Long-Term Agent Memory Bank**: Each account's memories, kept in the database and put into prompts by importance (0.0–1.0) and recency, with duplicates skipped and Markdown export/import.
 - **Enterprise RBAC & Auth**: Secure JWT-based authentication with cryptographic JTI session tracking, user roles (`admin` vs. `user`), and zero-trust instant session revocation.
-- **Dynamic Policy Hot-Reloading**: YAML-driven security policies (`policies/default.yaml`) hot-reloaded at runtime without container restarts.
-- **Real-Time Telemetry & Observability**: Integrated Prometheus metrics endpoint (`/metrics`) and live forensic transaction inspector tracking end-to-end RTT, TTFT, and threat deflection stats.
-- **Modern Nuxt 3 SPA**: Reactive glassmorphism dashboard with threat analytics maps, dynamic canvas latency charts, persona templates, and security logs.
+- **Dynamic Policy Hot-Reloading**: A YAML security policy (`security_policy.yaml` in the data directory) whose thresholds are applied as soon as an admin saves it, without a restart. A setting the server does not apply is refused.
+- **Telemetry**: Prometheus metrics (`/api/metrics/prometheus`, for admins) and a request history with each stage's time, the end-to-end time and whether the request was blocked.
+- **Nuxt 4 single-page app**: A dashboard with latency charts and the request history, chat, persona templates, memories and security logs. The dashboard's threat map is a demo with made-up events, and says so.
 
 ---
 
@@ -81,6 +83,14 @@ docker compose exec ollama ollama pull gemma3:1b
 2. Review the admin accounts on the Admin page, and set any account that should not be an admin back to a user.
 3. Install the backend's dependencies again (`pip install -r backend/requirements.txt`), or rebuild the image with `docker compose up -d --build`: the server needs FastAPI 0.164.0 or later.
 4. Open the Admin page and check each setting, then save. The server now enforces them, and a stored value it can't read shows as off or 0 until it is saved again.
+5. Without Docker, in a git checkout whose admin saved a security policy: `backend/data/security_policy.yaml` is no longer tracked, so `git pull` stops on it. Keep it, pull, and put it back:
+   ```bash
+   cp backend/data/security_policy.yaml ../security_policy.yaml.saved
+   git checkout -- backend/data/security_policy.yaml
+   git pull
+   cp ../security_policy.yaml.saved backend/data/security_policy.yaml   # or into $RAVEL_DATA_DIR, if you set it
+   ```
+   At startup the server applies the policy's thresholds, removes the settings it does not apply from the file, and logs which ones it removed. With Docker, the policy is in the data volume and needs nothing.
 
 #### What users and operators will notice
 For users:
@@ -123,8 +133,8 @@ For operators:
 #### 2. Backend Setup
 ```bash
 # Clone the repository
-git clone https://github.com/Syf-Almjd/ravel_llm_security.git
-cd ravel_llm_security
+git clone https://github.com/Syf-Almjd/Ravel.git
+cd Ravel
 
 # Create and activate virtual environment
 python3.11 -m venv .venv
@@ -159,7 +169,7 @@ npm run generate
 
 ## 🧪 Testing & Code Quality
 
-Ravel maintains 100% passing automated test coverage across authentication, memory persistence, pipeline components, and REST endpoints:
+Automated tests cover authentication, memory persistence, the pipeline's stages and the REST endpoints; CI runs them on every pull request:
 
 ```bash
 # Run backend test suite (isolated SQLite fixtures)
@@ -185,7 +195,8 @@ The server is configured by environment variables, set where it is deployed.
 |---|---|---|
 | `RAVEL_ADMIN_EMAIL`, `RAVEL_ADMIN_PASSWORD` | none | The admin account, made at startup if no account has that email. Without them there is no admin (registering always makes a user) and the server says so at startup; with only one of the two it does not start. An existing account with that email is left as it is: when it is not an admin, the server logs a warning, and when there is also no admin account, it does not start (set another email). |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | The Ollama server every query, chat and health check calls. A request can name only a model the admin allows on it (see Admin settings), never another address. |
-| `RAVEL_JWT_SECRET` | a key file | The key that signs login tokens, 32 characters or more. Without it the server writes one to `backend/data/.secret_key`, readable by the server's user only. |
+| `RAVEL_JWT_SECRET` | a key file | The key that signs login tokens, 32 characters or more. Without it the server writes one to `.secret_key` in the data directory, readable by the server's user only. |
+| `RAVEL_DATA_DIR` | `backend/data` | Where the server writes its database (`ravel.db`), its token signing key (`.secret_key`), the security policy (`security_policy.yaml`, written with the default policy on first use) and the knowledge store (`chroma_db`). Give an absolute path. To move an existing deployment, stop the server and move those four from `backend/data` into the new directory: the server does not start while any of them is still in `backend/data` and not in the new directory. |
 | `RAVEL_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | The web origins, other than the server's own, whose pages may call the API from a browser. The built frontend is served by the server itself and needs none. A wildcard is refused. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where `python app.py` listens. |
 | `RAVEL_API_DOCS` | off | Set to `true` to serve the API's own documentation at `/docs`, `/redoc` and `/openapi.json`. Off, those addresses serve the web app like any other page. |
@@ -221,7 +232,7 @@ Registering an email that already has an account is answered 409. Registering lo
 | `POST` | `/api/query` | Single-turn prompt submission through the security pipeline |
 | `POST` | `/api/query/raw` | **admin** Bypass security pipeline for red-team benchmarking |
 | `GET` | `/api/models` | The models a request may name, the default first |
-| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open). Ollama is asked at most once every 10 seconds. It names no model and uses no database connection |
+| `GET` | `/api/health` | Healthcheck, the server's version and Ollama connectivity status (open). Ollama is asked at most once every 10 seconds. It names no model and uses no database connection |
 | `GET` | `/api/telemetry` | Latency metrics of the caller's own requests; of every request for an admin |
 | `GET` | `/api/requests/history` | The caller's own processed queries; every query for an admin |
 | `POST` | `/api/reset-metrics` | **admin** Reset telemetry counters and transaction logs |
@@ -252,13 +263,13 @@ Registering an email that already has an account is answered 409. Registering lo
 
 ## 🔒 Security & Vulnerability Reporting
 
-Please review our [Security Policy](SECURITY.md) for details on supported versions and responsible disclosure. To report a security vulnerability, please submit a private advisory via GitHub or contact `security@ravel.dev`.
+Please review our [Security Policy](SECURITY.md) for details on supported versions and responsible disclosure. To report a security vulnerability, report it privately through GitHub: Security tab → Report a vulnerability (https://github.com/Syf-Almjd/Ravel/security/advisories/new).
 
 ---
 
 ## 🤝 Contributing
 
-We welcome contributions from the AI security, NLP, and open-source developer communities! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions and code guidelines, and review our [Code of Conduct](CODE_OF_CONDUCT.md).
+We welcome contributions from the AI security, NLP, and open-source developer communities! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions and code guidelines, and review our [Code of Conduct](CODE_OF_CONDUCT.md). What changed, and in which pull request, is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

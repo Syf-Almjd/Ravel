@@ -1,0 +1,9 @@
+# Advisories CI's pip-audit job skips, one per line: ID, package, reason. Remove a line once a fixed release ships.
+PYSEC-2026-311   chromadb  no fixed release; chromadb latest (1.5.9)
+PYSEC-2026-3813  chromadb  no fixed release; chromadb latest (1.5.9)
+PYSEC-2026-3814  chromadb  no fixed release; chromadb latest (1.5.9)
+PYSEC-2026-3815  chromadb  no fixed release; chromadb latest (1.5.9)
+PYSEC-2026-4403  orjson    no fixed release; orjson latest (3.13.0), required by chromadb
+PYSEC-2026-4404  orjson    no fixed release; orjson latest (3.13.0), required by chromadb
+PYSEC-2026-4405  orjson    no fixed release; orjson latest (3.13.0), required by chromadb
+PYSEC-2026-4406  orjson    no fixed release; orjson latest (3.13.0), required by chromadb

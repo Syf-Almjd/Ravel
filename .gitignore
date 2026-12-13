@@ -21,6 +21,7 @@ ENV/
 .env.*.local
 *.secret
 backend/data/.secret_key
+backend/data/security_policy.yaml
 
 # SQLite & Runtime Storage
 *.db
