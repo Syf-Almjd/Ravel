@@ -220,6 +220,31 @@ def test_a_request_the_server_cancels_as_it_stops_is_answered_503_and_its_connec
     assert json.loads(sent[1]["body"])["error"]["code"] == "shutting_down"
 
 
+def test_the_gate_counts_a_request_while_it_is_open_and_down_once_it_is_answered():
+    """The count the stop waits on: a request answered, one that failed, and one refused must each leave it."""
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(gate.open_requests)
+        if scope["path"] == "/v1/fail":
+            raise RuntimeError("failed")
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        pass
+
+    gate = Gate(app, Settings(api_key=KEY))
+    for path, key in [("/v1/version", KEY), ("/v1/fail", KEY), ("/v1/version", "wrong")]:
+        scope = {"type": "http", "method": "GET", "path": path, "headers": [(b"authorization", f"Bearer {key}".encode())]}
+        asyncio.run(gate(scope, receive, send))
+        assert gate.open_requests == 0, path
+    assert seen == [1, 1]  # the request without the key never reached the app
+
+
 def stop_time(gate: Gate, while_running) -> float:
     """Start the app's lifespan, call while_running(gate) once it has started, then stop it: the seconds the stop took."""
     async def main() -> float:
