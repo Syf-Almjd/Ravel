@@ -23,7 +23,9 @@ def test_register_returns_a_user_and_a_valid_token(client):
 
 
 def test_register_second_user_is_regular(client, admin_user):
-    # admin_user already exists
+    # admin_user already exists, and opens registration
+    _, headers = admin_user
+    assert client.put("/api/admin/settings", json={"registration_enabled": True}, headers=headers).status_code == 200
     payload = {
         "email": "second@example.com",
         "password": "Password123!",

@@ -18,6 +18,11 @@ services:
       - RAVEL_API_DOCS
       # The reverse proxy whose X-Forwarded-For gives the client's address, as the app sees the proxy's address
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-127.0.0.1}
+    # Room for many connections: the server keeps at most this limit less 512 open (server_protocol.py)
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     volumes:
       - ravel_data:/app/backend/data
     depends_on:

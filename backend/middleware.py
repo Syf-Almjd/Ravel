@@ -13,6 +13,7 @@ import secrets  # For generating cryptographically secure random values
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import jwt  # PyJWT — JSON Web Token library for creating/verifying tokens
@@ -273,49 +274,44 @@ def _extract_token(request: Request) -> str | None:
     return None
 
 
-def get_current_user(
-    request: Request,
-    db: DBSession = Depends(get_db),
-) -> User | None:
-    """Extract JWT from request, validate it, and return the User object.
-    Returns None if no valid token found (does NOT raise an error).
-    Use this for optional auth — routes that work with or without login."""
+def token_claims(request: Request) -> dict:
+    """The claims of the request's token, checked without the database. Raises 401 when there is no token, or none
+    this server signed that is still in date. Routes check it before they take a database place, so a request
+    without a valid token takes none, and one with a token counts against its account's places."""
     token = _extract_token(request)
-    if not token:
-        return None
+    if token:
+        try:
+            claims = decode_jwt(token)
+        except HTTPException:
+            pass
+        else:
+            request.state.account_id = claims["sub"]  # Whose database places the request counts against (get_db)
+            return claims
+    raise HTTPException(status_code=401, detail="Authentication required")
 
-    try:
-        payload = decode_jwt(token)
-    except HTTPException:
-        return None
 
-    user_id = payload["sub"]
-
-    # A token counts only while its session is on record for this user and not revoked (e.g. by logging out)
-    session = db.query(SessionModel).filter_by(token_jti=payload["jti"]).first()
-    if not session or session.revoked or session.user_id != user_id:
-        return None
-
-    # Look up the user and make sure they're not banned
-    user = db.query(User).filter_by(id=user_id).first()
+def session_user(db: DBSession, request: Request, claims: dict) -> User:
+    """The account the token's session belongs to. Raises 401 unless the session is on record for this account and
+    not revoked (e.g. by logging out), and the account is not suspended."""
+    session = db.query(SessionModel).filter_by(token_jti=claims["jti"]).first()
+    if not session or session.revoked or session.user_id != claims["sub"]:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    user = db.query(User).filter_by(id=claims["sub"]).first()
     if not user or not user.is_active:
-        return None
-
+        raise HTTPException(status_code=401, detail="Authentication required")
     request.state.session_jti = session.token_jti  # The session this request is made in
     return user
 
 
 def require_auth(
     request: Request,
+    claims: dict = Depends(token_claims),
     db: DBSession = Depends(get_db),
 ) -> User:
     """FastAPI dependency — use this to protect a route.
     Returns the authenticated User, or raises 401 if not logged in.
     Usage: `user: User = Depends(require_auth)`"""
-    user = get_current_user(request, db)
-    if not user:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    return user
+    return session_user(db, request, claims)
 
 
 def require_admin(
@@ -329,38 +325,46 @@ def require_admin(
     return user
 
 
-def require_auth_briefly(request: Request) -> User:
+def require_auth_briefly(request: Request, claims: dict = Depends(token_claims)) -> User:
     """require_auth, in a database session of its own that is closed before the route runs, so that a route that waits
     on the model holds no database connection, nor a place among get_db's, while it waits. The User comes back with
     its columns loaded."""
-    return in_session(lambda db: require_auth(request, db))
+    return in_session(session_user, request, claims)
 
 
 MAX_MODEL_REQUESTS = 20  # Requests that wait on the model at once; another is answered 503, with Retry-After
-_model_requests = 0
+MAX_MODEL_REQUESTS_PER_ACCOUNT = 3  # Of them, from one account
+_model_requests: dict[str, int] = {}  # account id -> its requests waiting on the model
 
 
-async def model_place():
-    """FastAPI dependency for a route that asks the model: one of MAX_MODEL_REQUESTS places, held until the request
-    ends, so that requests for the model can't take every worker and connection from the others. Runs on the event
-    loop, so the count needs no lock."""
-    global _model_requests
-    if _model_requests >= MAX_MODEL_REQUESTS:
+@asynccontextmanager
+async def model_place(user_id: str):
+    """One of MAX_MODEL_REQUESTS places to ask the model, and of the account's MAX_MODEL_REQUESTS_PER_ACCOUNT, held for
+    the block, so that requests for the model can't take every worker from the others, nor one account every place.
+    Raises 503, with Retry-After, when there is none. Used on the event loop, so the counts need no lock."""
+    if _model_requests.get(user_id, 0) >= MAX_MODEL_REQUESTS_PER_ACCOUNT:
+        raise HTTPException(
+            503, f"You have {MAX_MODEL_REQUESTS_PER_ACCOUNT} prompts waiting for the model. Try again once one is "
+            "answered.", headers={"Retry-After": "5"},
+        )
+    if sum(_model_requests.values()) >= MAX_MODEL_REQUESTS:
         raise HTTPException(503, "The model is busy. Try again in a few seconds.", headers={"Retry-After": "5"})
-    _model_requests += 1
+    _model_requests[user_id] = _model_requests.get(user_id, 0) + 1
     try:
         yield
     finally:
-        _model_requests -= 1
+        _model_requests[user_id] -= 1
+        if not _model_requests[user_id]:
+            del _model_requests[user_id]
 
 
-def admin_model_request(_place=Depends(model_place), user: User = Depends(require_auth_briefly)) -> User:
-    """FastAPI dependency for a route that asks the model, for admins only."""
+def admin_model_request(user: User = Depends(require_auth_briefly)) -> User:
+    """FastAPI dependency for a route that asks the model, for admins only. The route takes a model_place."""
     return require_admin(user)
 
 
-def limit_model_requests(_place=Depends(model_place), user: User = Depends(require_auth_briefly)) -> User:
-    """FastAPI dependency for a route that sends a prompt to the model.
+def limit_model_requests(user: User = Depends(require_auth_briefly)) -> User:
+    """FastAPI dependency for a route that sends a prompt to the model; the route takes a model_place.
     Returns the authenticated User, or raises 429 once a user who is not an admin has sent the limit for the window."""
     if user.role != "admin":
         check_rate_limit(f"model:{user.id}", MODEL_REQUEST_LIMIT, "Too many requests. Try again in 60 seconds.")

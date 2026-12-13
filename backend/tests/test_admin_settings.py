@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 import admin
+import auth
 import config
 import database
 import memory
@@ -51,14 +52,14 @@ def test_the_settings_are_answered_as_they_are_enforced(client, admin_user):
     assert client.get("/api/admin/settings", headers=headers).json() == {
         "default_model": config.MODEL_NAME,
         "allowed_models": [],
-        "registration_enabled": True,
+        "registration_enabled": False,
         "max_conversations_per_user": 100,
         "max_memories_per_user": 500,
         "memory_extraction_enabled": True,
     }
-    assert put(client, headers, max_memories_per_user=7, registration_enabled=False).status_code == 200
+    assert put(client, headers, max_memories_per_user=7, registration_enabled=True).status_code == 200
     settings = client.get("/api/admin/settings", headers=headers).json()
-    assert (settings["max_memories_per_user"], settings["registration_enabled"]) == (7, False)
+    assert (settings["max_memories_per_user"], settings["registration_enabled"]) == (7, True)
 
 
 def test_closed_registration_refuses_every_new_account(client, admin_user, regular_user):
@@ -69,6 +70,18 @@ def test_closed_registration_refuses_every_new_account(client, admin_user, regul
         assert (resp.status_code, resp.json()["detail"]) == (403, "Registration is closed on this server")
     assert put(client, headers, registration_enabled=True).status_code == 200
     assert register(client, "new@example.com").status_code == 200
+
+
+def test_registration_is_closed_once_there_is_an_admin_until_the_admin_opens_it(client, db_session):
+    assert register(client, "first@example.com").status_code == 200  # No admin: open
+    auth.ensure_admin(db_session, "admin@example.com", "a-long-passphrase")
+    resp = register(client, "second@example.com")
+    assert (resp.status_code, resp.json()["detail"]) == (403, "Registration is closed on this server")
+    login = client.post("/api/auth/login", json={"email": "admin@example.com", "password": "a-long-passphrase"})
+    headers = {"Authorization": f"Bearer {login.json()['token']}"}
+    assert client.get("/api/admin/settings", headers=headers).json()["registration_enabled"] is False
+    assert put(client, headers, registration_enabled=True).status_code == 200
+    assert register(client, "second@example.com").status_code == 200
 
 
 def test_an_account_has_no_more_conversations_than_the_admin_allows(client, admin_user, regular_user, db_session, models):

@@ -5,7 +5,9 @@
 # Each is bounded below the next major version (for a 0.x release, below 1.0), so an upgrade that may break the
 # server is taken on purpose. 0.164.0 is the first FastAPI release with max_body_size, the request body limit.
 fastapi>=0.164.0,<1
-uvicorn>=0.30.0,<1
+# 0.36.0 is the first uvicorn release that takes a protocol class (--http server_protocol:Protocol); the protocol
+# uses uvicorn's internals, which tests/test_server_protocol.py checks
+uvicorn>=0.36.0,<1
 chromadb>=0.5.0,<2
 scikit-learn>=1.5.0,<2
 numpy>=1.26.0,<3

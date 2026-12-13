@@ -106,12 +106,42 @@ def test_a_request_gives_its_place_with_the_model_back_when_it_ends(client, admi
     answers += [chat(client, headers), query(client, headers)]
     raw = client.post("/api/query/raw", json={"query": "What is binary search?"}, headers=admin_headers).status_code
     assert answers + [raw] == [200] * (middleware.MAX_MODEL_REQUESTS + 8)
-    assert middleware._model_requests == 0
+    assert middleware._model_requests == {}
 
 
 def test_past_the_model_places_a_prompt_is_answered_503_with_retry_after(client, regular_user, monkeypatch, sent):
     _, headers = regular_user
-    monkeypatch.setattr(middleware, "_model_requests", middleware.MAX_MODEL_REQUESTS)
+    monkeypatch.setattr(middleware, "_model_requests", {"others": middleware.MAX_MODEL_REQUESTS})
     resp = client.post("/api/query", json={"query": "What is binary search?"}, headers=headers)
     assert (resp.status_code, resp.headers["Retry-After"]) == (503, "5")
     assert sent == []
+
+
+def test_one_account_holds_at_most_three_places_with_the_model(client, regular_user, admin_user, monkeypatch, sent):
+    user, headers = regular_user
+    _, admin_headers = admin_user
+    assert middleware.MAX_MODEL_REQUESTS_PER_ACCOUNT == 3
+    monkeypatch.setattr(middleware, "_model_requests", {user.id: 3})
+    for path in ("/api/query", "/api/chat"):
+        body = {"query": "What is binary search?", "prompt": "What is binary search?", "conversation_id": "conv_cap"}
+        resp = client.post(path, json=body, headers=headers)
+        assert (resp.status_code, resp.headers["Retry-After"]) == (503, "5")
+        assert resp.json()["detail"] == "You have 3 prompts waiting for the model. Try again once one is answered."
+    assert sent == []
+    assert query(client, admin_headers) == 200
+    assert middleware._model_requests == {user.id: 3}
+
+
+def test_a_chat_gives_its_place_with_the_model_back_before_its_memories_are_taken(
+    client, regular_user, monkeypatch, sent
+):
+    user, headers = regular_user
+    held = []
+
+    async def extraction(*args):
+        held.append(dict(middleware._model_requests))
+
+    monkeypatch.setattr(config, "MEMORY_EXTRACTION_ENABLED", True)
+    monkeypatch.setattr(sys.modules["app"], "run_memory_extraction_task", extraction)
+    assert chat(client, headers) == 200
+    assert held == [{}]

@@ -3,6 +3,7 @@ A copy of the backend served for real by uvicorn, its database in a file, for th
 handled at the same time.
 """
 
+import asyncio
 import json
 import os
 import shutil
@@ -27,6 +28,17 @@ BACKEND = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PASSWORD = "a-long-passphrase"
 
 
+def image_command() -> list[str]:
+    """The uvicorn command the Docker image runs, without its address and port, so that the tests serve the way the
+    image does."""
+    with open(os.path.join(BACKEND, "..", "Dockerfile")) as f:
+        command = json.loads([line for line in f if line.startswith("CMD [")][-1][len("CMD "):])
+    for option in ("--host", "--port"):
+        at = command.index(option)
+        del command[at:at + 2]
+    return command[1:]  # Without "uvicorn"
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -44,6 +56,12 @@ def allow_many_files(count: int):
     wanted = count if hard == resource.RLIM_INFINITY else min(count, hard)
     if soft < wanted:
         resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+
+
+def limit_open_files(count: int):
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_NOFILE, (count, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))
 
 
 @contextmanager
@@ -84,11 +102,13 @@ def model_server(delay: float = 0.0):
 
 @contextmanager
 def live_server(
-    tmp_path, accounts: int = 40, settings: dict[str, str] | None = None, admin: bool = False, model: str | None = None
+    tmp_path, accounts: int = 40, settings: dict[str, str] | None = None, admin: bool = False, model: str | None = None,
+    open_files: int | None = None,
 ):
     """Serve a copy of the backend with `accounts` accounts (user{n}@example.com, PASSWORD), each with a session,
     and the given admin settings stored; account 0 is an admin when `admin` is set. The model server is `model`,
-    else an address where none answers. Yields its address, the accounts' tokens and the server process."""
+    else an address where none answers; `open_files` is the server's open-files limit, else this process's. Yields
+    its address, the accounts' tokens and the server process."""
     backend = tmp_path / "backend"
     shutil.copytree(
         BACKEND, backend, ignore=shutil.ignore_patterns("tests", "__pycache__", "*.db", "chroma_db", ".secret_key")
@@ -119,8 +139,9 @@ def live_server(
     for name in ("RAVEL_ADMIN_EMAIL", "RAVEL_ADMIN_PASSWORD", "RAVEL_MAX_BODY_BYTES"):
         env.pop(name, None)
     process = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
+        [sys.executable, "-m", "uvicorn", *image_command(), "--host", "127.0.0.1", "--port", str(port)],
         cwd=backend, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        preexec_fn=None if open_files is None else lambda: limit_open_files(open_files),
     )
     base = f"http://127.0.0.1:{port}"
     try:
@@ -139,6 +160,18 @@ def live_server(
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+async def open_connections(base: str, count: int) -> list:
+    """`count` connections to the server, opened 50 at a time, so that the system's queue of connections not yet
+    accepted (128 on macOS) never overflows. Returns their (reader, writer) pairs."""
+    host, port = base.removeprefix("http://").split(":")
+    streams = []
+    for _ in range(count):
+        streams.append(await asyncio.open_connection(host, int(port)))
+        if len(streams) % 50 == 0:
+            await asyncio.sleep(0.05)
+    return streams
 
 
 def client_for(base: str, connections: int = 200) -> httpx.AsyncClient:
