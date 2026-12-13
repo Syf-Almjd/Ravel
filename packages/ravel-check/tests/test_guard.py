@@ -116,6 +116,78 @@ def test_a_missing_or_damaged_hash_file_is_an_integrity_error(tmp_path, damage):
         "pattern check still works"]
 
 
+HASH_FILE_ERROR = ("ModelIntegrityError: ravel/models/__init__.py, which records the model files' hashes, is missing or "
+                   "damaged; refusing to load a model that can't be checked")
+
+
+@pytest.mark.parametrize("damage", [
+    lambda models: (models / "__init__.py").write_text(
+        "class D(dict):\n    def get(self, key, default=None):\n        raise AttributeError('get')\n"
+        "SHA256 = D({'guard_svm.pkl': 'x', 'tfidf_vectorizer.pkl': 'y'})\n"),
+    lambda models: (models / "__init__.py").write_text("raise SystemExit(3)\n"),
+    lambda models: (models / "__init__.py").write_text("import a_module_that_is_not_there\n"),
+    lambda models: (models / "__init__.py").write_bytes(b"SHA256 = {'\xff': 1}\n"),
+    lambda models: ((models / "__init__.py").unlink(), (models / "__init__.py").mkdir()),
+], ids=["a dict subclass", "exits", "an import that fails", "not UTF-8", "a directory"])
+def test_a_hash_file_of_the_wrong_kind_is_an_integrity_error_not_another_exception(tmp_path, damage):
+    assert damaged_copy(tmp_path, damage) == [HASH_FILE_ERROR, "pattern check still works"]
+
+
+@pytest.mark.parametrize("value", ["1", "None", "b'7297'", "'7297'", "'g' * 64", "'A' * 64", "['a' * 64]"],
+                         ids=["an int", "None", "bytes", "too short", "not hex", "upper case", "a list"])
+def test_a_recorded_hash_that_is_not_a_sha256_hex_digest_is_an_integrity_error(tmp_path, value):
+    def damage(models):
+        (models / "__init__.py").write_text(f"SHA256 = {{'guard_svm.pkl': {value}, 'tfidf_vectorizer.pkl': {value}}}\n")
+
+    result = damaged_copy(tmp_path, damage)
+    assert result[0] == ("ModelIntegrityError: guard_svm.pkl: the recorded hash isn't a sha256 hex digest; refusing to load "
+                         "a model that can't be checked") and result[1:] == ["pattern check still works"]
+
+
+def test_a_module_in_place_of_the_models_folder_is_an_integrity_error(tmp_path):
+    def damage(models):
+        shutil.copy(models / "__init__.py", models.parent / "models.py")
+        shutil.rmtree(models)
+
+    result = damaged_copy(tmp_path, damage)
+    assert result[0].startswith("ModelIntegrityError: guard_svm.pkl: the packaged model file can't be read (")
+    assert result[1:] == ["pattern check still works"]
+
+
+def test_model_files_swapped_with_their_hashes_are_an_integrity_error(monkeypatch, cold):
+    """Both files are the recorded bytes, under each other's names: they load, and are the wrong kind of object."""
+    serve(monkeypatch, lambda n, raw: packaged(FILES[1 - FILES.index(n)]))
+    monkeypatch.setattr(guard, "SHA256", {name: hashlib.sha256(packaged(FILES[1 - FILES.index(name)])).hexdigest() for name in FILES})
+    with pytest.raises(ModelIntegrityError) as error:
+        check("hello there")
+    assert str(error.value).startswith("the model files load but don't score text (")
+    assert "model" not in guard._cache
+
+
+def test_a_pickle_of_something_else_with_its_hash_recorded_is_an_integrity_error(monkeypatch, cold):
+    import io
+
+    import joblib
+
+    buffer = io.BytesIO()
+    joblib.dump({"not": "a model"}, buffer)
+    other = buffer.getvalue()
+    serve(monkeypatch, lambda n, raw: other if n == "guard_svm.pkl" else raw)
+    monkeypatch.setattr(guard, "SHA256", {**guard.SHA256, "guard_svm.pkl": hashlib.sha256(other).hexdigest()})
+    with pytest.raises(ModelIntegrityError, match=r"^the model files load but don't score text \(AttributeError: "):
+        check("hello there")
+
+
+@pytest.mark.parametrize("problem", [TypeError, ValueError, RuntimeError])
+def test_any_failure_to_read_a_model_file_is_an_integrity_error(monkeypatch, cold, problem):
+    def broken(n, raw):
+        raise problem("broken resource")
+
+    serve(monkeypatch, broken)
+    with pytest.raises(ModelIntegrityError, match="guard_svm.pkl: the packaged model file can't be read \\(broken resource\\)"):
+        check("hello there")
+
+
 def test_the_copy_used_by_these_tests_checks_normally_when_nothing_is_damaged(tmp_path):
     assert damaged_copy(tmp_path, lambda models: None) == ["checked without a model", "pattern check still works"]
 
@@ -218,6 +290,7 @@ def test_model_sha_is_made_from_the_bytes_that_were_loaded(monkeypatch, cold):
     monkeypatch.setattr(guard, "_cache", {})
     monkeypatch.setattr(guard, "SHA256", {name: hashlib.sha256(raw).hexdigest() for name, raw in other.items()})
     monkeypatch.setattr(guard, "_unpickle", lambda name, raw: (name, raw))
+    monkeypatch.setattr(guard, "_check_scores", lambda svm, vectorizer: None)
     serve(monkeypatch, lambda n, raw: other[n])
     svm, vectorizer, sha = guard.model()
     assert (svm, vectorizer) == (("guard_svm.pkl", b"one model"), ("tfidf_vectorizer.pkl", b"another"))

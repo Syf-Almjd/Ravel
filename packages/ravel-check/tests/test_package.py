@@ -7,7 +7,7 @@ import ravel
 
 
 def test_the_version_is_written_once():
-    assert metadata.version("ravel-security") == ravel.__version__ == "0.1.0"
+    assert metadata.version("ravel-security") == ravel.__version__ == "0.2.0"
 
 
 def test_the_package_is_typed_and_ships_its_data():

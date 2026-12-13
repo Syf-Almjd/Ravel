@@ -4,26 +4,30 @@ Handles user registration, login, logout, and profile updates.
 All routes are prefixed with /api/auth.
 """
 
+import ipaddress
 import logging
 import re  # For email validation regex
 import uuid  # For generating unique user IDs
 from datetime import UTC, datetime
 
 import bcrypt  # For secure password hashing (industry standard)
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
-from sqlalchemy.exc import SQLAlchemyError
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session as DBSession
 
 from admin import read_setting
 from database import Session as SessionModel
 from database import User, get_db
 from middleware import (
-    check_login_wait,
     check_rate_limit,
+    clear_device_cookie,
     create_jwt,
-    record_failed_login,
+    give_device_cookie,
+    known_device,
+    login_succeeded,
     require_auth,
+    start_login_attempt,
 )
 
 # This groups all auth routes under /api/auth/*
@@ -34,14 +38,17 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 # These define what data the API expects and returns.
 # Pydantic automatically validates the data types.
 
+MAX_EMAIL_CHARS = 254  # The longest an email address can be; a longer one is answered 422
+
+
 class RegisterRequest(BaseModel):
-    email: str
+    email: str = Field(max_length=MAX_EMAIL_CHARS)
     password: str
     display_name: str
 
 
 class LoginRequest(BaseModel):
-    email: str
+    email: str = Field(max_length=MAX_EMAIL_CHARS)
     password: str
 
 
@@ -114,8 +121,19 @@ _NO_ACCOUNT_HASH = bcrypt.hashpw(b"no account", bcrypt.gensalt(12)).decode("utf-
 
 
 def client_address(request: Request) -> str:
-    """The address the request came from, as the server (or the proxy it trusts) reports it."""
-    return request.client.host if request.client else "unknown"
+    """The address the request came from, as the server (or the proxy it trusts) reports it, which the limits per
+    address count. An IPv6 address counts as its /64 network, the block one network is usually given, so that the
+    limits apply to the whole block; an IPv4 address written as IPv6 (::ffff:a.b.c.d) counts as that IPv4 address."""
+    host = request.client.host if request.client else "unknown"
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if ip.version == 4:
+        return str(ip)
+    if ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    return str(ipaddress.ip_network((ip, 64), strict=False))
 
 
 def ensure_admin(db: DBSession, email: str | None, password: str | None) -> bool:
@@ -178,7 +196,7 @@ def _user_to_response(user: User) -> UserResponse:
 # ─── Routes ──────────────────────────────────────────────────
 
 @router.post("/register", response_model=AuthResponse)
-async def register(body: RegisterRequest, request: Request, db: DBSession = Depends(get_db)):
+def register(body: RegisterRequest, request: Request, response: Response, db: DBSession = Depends(get_db)):
     """Create a new account, always with the role "user". The admin account comes from the deployment."""
     # Prevent spam — limit how many registrations per address
     check_rate_limit(client_address(request))
@@ -221,7 +239,11 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
         last_login=datetime.now(UTC),
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # The same email registered at the same moment, by another request
+        db.rollback()
+        raise HTTPException(409, "An account with this email already exists") from None
     db.refresh(user)  # Reload to get the auto-generated fields
 
     # Create a JWT token so the user stays logged in
@@ -231,6 +253,7 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
     session = SessionModel(token_jti=jti, user_id=user.id, expires_at=exp)
     db.add(session)
     db.commit()
+    give_device_cookie(response, request, user)
 
     return AuthResponse(
         user=_user_to_response(user),
@@ -239,21 +262,23 @@ async def register(body: RegisterRequest, request: Request, db: DBSession = Depe
 
 
 @router.post("/login", response_model=AuthResponse)
-async def login(body: LoginRequest, request: Request, db: DBSession = Depends(get_db)):
-    """Authenticate with email and password. Returns a JWT token on success."""
-    # Limit the attempts made from one address, and make an account wait between attempts after failed logins
+def login(body: LoginRequest, request: Request, response: Response, db: DBSession = Depends(get_db)):
+    """Authenticate with email and password. Returns a JWT token on success, and gives the browser the account's
+    device cookie."""
+    # Limit the attempts made from one address, and make an account wait between attempts after failed logins;
+    # a browser that has logged in to this account before is not held by failures from other addresses
     email = body.email.lower().strip()
     address = client_address(request)
     check_rate_limit(address)
-    check_login_wait(email, address)
-
-    # Look up the user by email, and check the password against the stored hash.
-    # An unknown email is checked against a stand-in hash, so that both answers take the same time.
     user = db.query(User).filter_by(email=email).first()
+    started = start_login_attempt(email, address, known_device=user is not None and known_device(request, user))
+
+    # Check the password against the stored hash; the attempt counts as a failed login until it is found correct.
+    # An unknown email is checked against a stand-in hash, so that both answers take the same time.
     password_ok = _verify_password(body.password, user.password_hash if user else _NO_ACCOUNT_HASH)
     if not user or not password_ok:
-        record_failed_login(email, address)
         raise HTTPException(401, "Invalid email or password")  # Vague message to avoid leaking info
+    login_succeeded(email, address, started)
 
     # Check if the account was suspended by an admin
     if not user.is_active:
@@ -270,6 +295,7 @@ async def login(body: LoginRequest, request: Request, db: DBSession = Depends(ge
     session = SessionModel(token_jti=jti, user_id=user.id, expires_at=exp)
     db.add(session)
     db.commit()
+    give_device_cookie(response, request, user)
 
     return AuthResponse(
         user=_user_to_response(user),
@@ -278,8 +304,9 @@ async def login(body: LoginRequest, request: Request, db: DBSession = Depends(ge
 
 
 @router.post("/logout")
-async def logout(request: Request, user: User = Depends(require_auth), db: DBSession = Depends(get_db)):
-    """Log out by revoking this session, so its token can't be used again. Answers 500 when it could not be revoked."""
+def logout(request: Request, response: Response, user: User = Depends(require_auth), db: DBSession = Depends(get_db)):
+    """Log out by revoking this session, so its token can't be used again, and clear the browser's device cookie.
+    Answers 500 when the session could not be revoked."""
     try:
         revoked = db.query(SessionModel).filter_by(token_jti=request.state.session_jti).update({SessionModel.revoked: True})
         db.commit()
@@ -287,25 +314,28 @@ async def logout(request: Request, user: User = Depends(require_auth), db: DBSes
         revoked = 0  # Nothing was committed; the request's database session is closed, and so rolled back, after it
     if revoked != 1:
         raise HTTPException(500, "Logging out failed: the session could not be ended. Try again.")
+    clear_device_cookie(response, request)
     return {"message": "Logged out successfully"}
 
 
 @router.get("/me", response_model=UserResponse)
-async def get_profile(user: User = Depends(require_auth)):
+def get_profile(user: User = Depends(require_auth)):
     """Return the profile of the currently logged-in user."""
     return _user_to_response(user)
 
 
 @router.put("/me", response_model=UserResponse)
-async def update_profile(
+def update_profile(
     body: UpdateProfileRequest,
     request: Request,
+    response: Response,
     user: User = Depends(require_auth),
     db: DBSession = Depends(get_db),
 ):
     """Update the current user's display name, avatar initials, or password.
 
-    A new password ends every other session of the account; the session that made the change stays."""
+    A new password ends every other session of the account and every device cookie given before it; the session
+    that made the change stays, and its browser is given a new device cookie."""
     # Update display name if provided
     if body.display_name:
         user.display_name = body.display_name.strip()
@@ -323,10 +353,10 @@ async def update_profile(
         # The same limits as a login: per address, and a wait on the account after failed checks
         address = client_address(request)
         check_rate_limit(address)
-        check_login_wait(user.email, address)
+        started = start_login_attempt(user.email, address, known_device=known_device(request, user))
         if not _verify_password(body.current_password, user.password_hash):
-            record_failed_login(user.email, address)
             raise HTTPException(400, "Current password is incorrect")
+        login_succeeded(user.email, address, started)
         valid, msg = _validate_password(body.new_password)
         if not valid:
             raise HTTPException(400, msg)
@@ -337,5 +367,7 @@ async def update_profile(
 
     db.commit()
     db.refresh(user)
+    if body.new_password:
+        give_device_cookie(response, request, user)
 
     return _user_to_response(user)
