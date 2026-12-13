@@ -279,7 +279,6 @@ app.include_router(admin_router)
 
 class QueryRequest(BaseModel):
     query: str
-    bypass_guard: bool = False  # For benchmarking: skip safety layers
     model_name: str | None = None
 
 
@@ -437,19 +436,15 @@ async def process_query(
     drag_ms = stage_lats.get("drag", 0.0)
     dola_ms = stage_lats.get("dola", 0.0)
     total_latency_ms = res["pipeline_trace"]["total_latency_ms"]
-    sanitizer_ms = stage_lats.get("sanitizer", 0.0)
-    inference_ms = stage_lats.get("inference", 0.0)
-    ttft_ms = sanitizer_ms + guard_slm_ms + ease_ms + (inference_ms * 0.1)
 
     metrics = {
-        "ttft_ms": round(ttft_ms, 2),
         "guard_slm_ms": round(guard_slm_ms, 2),
         "ease_ms": round(ease_ms, 2),
         "drag_ms": round(drag_ms, 2),
         "dola_ms": round(dola_ms, 2),
         "total_latency_ms": round(total_latency_ms, 2),
         "ris_score": round(res["ris_score"] / 100.0, 2),
-        "safeguarded": not req.bypass_guard,
+        "safeguarded": True,
         "applied_cot": res["route"] == "COT",
         "blocked": res["blocked"]
     }
@@ -484,7 +479,6 @@ async def process_query_raw(
     res = ctx.to_response()
 
     metrics = {
-        "ttft_ms": round(latency_ms * 0.1, 2),
         "guard_slm_ms": 0.0,
         "ease_ms": 0.0,
         "drag_ms": 0.0,
@@ -712,12 +706,7 @@ async def process_chat(
     dola_ms = stage_lats.get("dola", 0.0)
     total_latency_ms = res["pipeline_trace"]["total_latency_ms"]
 
-    sanitizer_ms = stage_lats.get("sanitizer", 0.0)
-    inference_ms = stage_lats.get("inference", 0.0)
-    ttft_ms = sanitizer_ms + guard_slm_ms + ease_ms + (inference_ms * 0.1)
-
     metrics = {
-        "ttft_ms": round(ttft_ms, 2),
         "guard_slm_ms": round(guard_slm_ms, 2),
         "ease_ms": round(ease_ms, 2),
         "drag_ms": round(drag_ms, 2),

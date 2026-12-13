@@ -66,10 +66,6 @@
                         <span class="diag-detail-val mono">{{ formatLatency(msg.metrics.total_latency_ms) }}</span>
                       </div>
                       <div class="diag-detail-item">
-                        <span class="diag-detail-label">Time To First Token:</span>
-                        <span class="diag-detail-val mono">{{ formatLatency(msg.metrics.ttft_ms) }}</span>
-                      </div>
-                      <div class="diag-detail-item">
                         <span class="diag-detail-label">Factual Score (RIS):</span>
                         <span class="diag-detail-val mono text-success font-semibold">{{ (msg.metrics.ris_score ?? 0).toFixed(2) }}</span>
                       </div>
@@ -326,7 +322,7 @@ const handleFormSubmit = async () => {
       id: 'msg_error_' + Math.random().toString(36).substring(2, 9),
       sender: 'assistant',
       text: `Gateway Interception Error: ${err.data?.detail || err.message || 'Check connection to backend server.'}`,
-      metrics: { blocked: true, total_latency_ms: 0, ttft_ms: 0, ris_score: 0, guard_slm_ms: 0 },
+      metrics: { blocked: true, total_latency_ms: 0, ris_score: 0, guard_slm_ms: 0 },
       timestamp: new Date().toISOString()
     })
   } finally {
