@@ -22,8 +22,9 @@ export async function uses(): Promise<void> {
   const verdicts: Verdict[] = await ravel.checkBatch(["b", ...items], { direction: "input" });
   const many: Verdict[] = await ravel.checkMany(["c", ...items], { policy: "documents", maxBatch: 32, maxBodyBytes: undefined });
   const policy: Policy = { classifier: false, base: undefined };
+  const passages: Policy = { base: "documents", indirect_blocks: true };
   await ravel.check("text", { requestId: undefined, signal: undefined, policy: undefined });
-  void [blocked, forwarded, safe, span, spanUtf16, verdicts, many, policy];
+  void [blocked, forwarded, safe, span, spanUtf16, verdicts, many, policy, passages];
 
   // @ts-expect-error a direction is "input" or "output"
   await ravel.check("text", { direction: "sideways" });

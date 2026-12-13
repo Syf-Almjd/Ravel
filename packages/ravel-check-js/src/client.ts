@@ -61,7 +61,7 @@ export class RavelClient {
   async check(text: string, options: CheckOptions = {}): Promise<Verdict> {
     const body = { text: requireText(text, "text"), ...defaults(options) };
     const { json, requestId } = await this.#request("POST", "/v1/check", body, options);
-    return asVerdict(json, requestId);
+    return asVerdict(json, requestId, body.text);
   }
 
   /**
@@ -139,7 +139,7 @@ export class RavelClient {
         requestId,
       });
     }
-    return results.map((v) => asVerdict(v, requestId));
+    return results.map((v, i) => asVerdict(v, requestId, sent[i]!.text));
   }
 
   async #batchOrSplit(group: Sent[], options: RequestOptions): Promise<Verdict[]> {
@@ -298,8 +298,11 @@ function apiError(status: number, json: unknown, requestId: string | undefined, 
   return new RavelApiError(message, { code, status, requestId: id, details });
 }
 
-/** The answer, checked to be a verdict. Anything else is a RavelResponseError, never a verdict that lets text through. */
-function asVerdict(value: unknown, requestId: string | undefined): Verdict {
+/**
+ * The answer for `text`, checked to be a verdict. Anything else is a RavelResponseError, never a verdict that lets
+ * text through.
+ */
+function asVerdict(value: unknown, requestId: string | undefined, text: string): Verdict {
   const v = value as Partial<Verdict> | null;
   const reasons = v?.reasons;
   const valid =
@@ -318,20 +321,20 @@ function asVerdict(value: unknown, requestId: string | undefined): Verdict {
     // A finding that blocks in a verdict that doesn't is not an answer the engine gives.
     v.blocked === reasons.some((f) => f.blocks);
   if (!valid) throw new RavelResponseError("the server's answer is not a verdict", { code: "bad_response", requestId });
-  return withUtf16Spans(v as Verdict);
+  return withUtf16Spans(v as Verdict, text);
 }
 
 /**
- * The verdict with each finding's span also in UTF-16 units. The server counts code points in sanitized_text; a
- * JavaScript string counts UTF-16 units, so the two differ after any character outside the Basic Multilingual
- * Plane. A span that does not fit the text gets null.
+ * The verdict with each finding's span also in UTF-16 units. The server counts code points in the text that was sent
+ * (not in sanitized_text, which has lost any hidden characters); a JavaScript string counts UTF-16 units, so the two
+ * differ after any character outside the Basic Multilingual Plane. A span that does not fit the text gets null.
  */
-function withUtf16Spans(verdict: Verdict): Verdict {
+function withUtf16Spans(verdict: Verdict, text: string): Verdict {
   let offsets: number[] | undefined; // offsets[k]: where code point k starts, in UTF-16 units
   const reasons = verdict.reasons.map((finding) => {
     const span = finding.span;
     if (span === null) return { ...finding, spanUtf16: null };
-    offsets ??= utf16Offsets(verdict.sanitized_text);
+    offsets ??= utf16Offsets(text);
     const [start, end] = span;
     const fits = Number.isInteger(start) && Number.isInteger(end) && 0 <= start && start <= end && end < offsets.length;
     return { ...finding, spanUtf16: fits ? ([offsets[start]!, offsets[end]!] as [number, number]) : null };

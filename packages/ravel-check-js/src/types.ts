@@ -5,21 +5,29 @@ export type Direction = "input" | "output";
 export interface Finding {
   /** The stage that found it. "client" appears only in a verdict made by `failClosed()`. */
   stage: "sanitizer" | "blocklist" | "classifier" | "client";
-  /** What was found: "prompt_injection", "template_marker", "blocklist", "classifier_unsafe", "payload_too_large", ... */
+  /**
+   * What was found: "prompt_injection", "passage_instruction", "template_marker", "blocklist", "classifier_unsafe",
+   * "payload_too_large", ...
+   */
   code: string;
-  /** What to decide on: "injection", "size", "hidden_characters", "malformed_text", "classifier_score", or a blocklist category. */
+  /**
+   * What to decide on: "injection", "indirect_injection" (an instruction written into a passage for a model; it
+   * flags unless the policy sets `indirect_blocks`), "size", "hidden_characters", "malformed_text",
+   * "classifier_score", or a blocklist category.
+   */
   category: string;
   /** A short description. It can quote the text, so treat it like the text: don't log it. */
   detail: string;
   /**
-   * [start, end) in `sanitized_text`, counted in Unicode code points, as the server sends it; null when the finding
-   * has no place. A JavaScript string counts UTF-16 units, so use `spanUtf16` to slice it.
+   * [start, end) in the text that was sent to be checked (not in `sanitized_text`), counted in Unicode code points,
+   * as the server sends it; null when the finding has no place. A JavaScript string counts UTF-16 units, so use
+   * `spanUtf16` to slice it.
    */
   span: [number, number] | null;
   /**
-   * The same place in UTF-16 units, added by the client: `verdict.sanitized_text.slice(...finding.spanUtf16)` is the
-   * text the finding is about. It differs from `span` once a character outside the Basic Multilingual Plane (an
-   * emoji, for example) comes before it. null when `span` is null.
+   * The same place in UTF-16 units, added by the client: `text.slice(...finding.spanUtf16)` is what matched, where
+   * `text` is the text that was sent. It differs from `span` once a character outside the Basic Multilingual Plane
+   * (an emoji or a tag character, for example) comes before it. null when `span` is null or does not fit the text.
    */
   spanUtf16: [number, number] | null;
   /** Whether this finding blocks under the policy. */
@@ -49,7 +57,7 @@ export interface Verdict {
 /**
  * A named policy. "default" is Ravel's own behaviour. "documents" is for retrieved documents, passages and clinical
  * text: it blocks only on injection phrases and chat-template markers, and flags blocklist words, low classifier
- * scores and oversize texts instead of blocking them.
+ * scores, instructions written into a passage and oversize texts instead of blocking them.
  */
 export type PolicyPreset = "default" | "documents";
 
@@ -60,13 +68,18 @@ export interface PolicyFields {
   classifier?: boolean | undefined;
   /** The classifier objects when P(safe) is below this; 0 to 1. */
   classifier_threshold?: number | undefined;
-  /** Input size limits, measured on the cleaned text; integers of at least 1. */
+  /** Input size limits, measured on the text as it was sent; integers of at least 1. */
   max_bytes?: number | undefined;
   max_words?: number | undefined;
   block_on_size?: boolean | undefined;
   classifier_blocks_input?: boolean | undefined;
   blocklist_blocks_input?: boolean | undefined;
   blocklist_blocks_output?: boolean | undefined;
+  /**
+   * true: an instruction written into a passage for a model (code "passage_instruction", category
+   * "indirect_injection") blocks. By default it only flags, under both presets.
+   */
+  indirect_blocks?: boolean | undefined;
 }
 
 /** A policy: a preset's name, or a base preset with the fields that differ from it. */
