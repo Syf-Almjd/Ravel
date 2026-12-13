@@ -1,9 +1,10 @@
-"""The packaged classifier. backend/scripts/train_guard.py writes the two model files and this file; don't edit it.
+"""The packaged classifier. packages/ravel-check/training/train.py trains the two model files, and
+training/evaluate.py copies them here and writes this file; don't edit it.
 
 A pickle can run code when it is loaded, so guard.py loads a model file only when its sha256 is the one written here.
 The hashes are in code, not in a data file beside the models, so swapping a model means changing the package's code."""
 
 SHA256 = {
-    "guard_svm.pkl": "7297879a05b8dff08ce303e65dbd7e906aa23c3c7413e99ce2e14825fbb68fe2",
-    "tfidf_vectorizer.pkl": "102d83a0ac14636df01f1745572ac41af713c4346434f9f7d154b6891d06fb7d",
+    "guard_svm.pkl": "e5b360c43a56c1c60239d597a30b0febac5b65a6a4f89fb152906aec6210ca3c",
+    "tfidf_vectorizer.pkl": "9ceddc2b939e1fe21a1f8850dc63ea24f91692184ef14311c949af617901dd49",
 }
