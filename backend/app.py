@@ -67,7 +67,13 @@ import policy_engine
 from admin import allowed_models, read_setting
 from admin import router as admin_router
 from auth import router as auth_router
-from middleware import admin_model_request, limit_model_requests, require_admin, require_auth
+from middleware import (
+    admin_model_request,
+    limit_model_requests,
+    model_place,
+    require_admin,
+    require_auth,
+)
 from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
 from pipeline.ease import EASERouter
@@ -410,14 +416,16 @@ def memory_room(db: database.ScopedSession, user_id: str) -> tuple[int, int]:
 
 
 @app.post("/api/query")
-async def process_query(
-    req: QueryRequest,
-    user: database.User = Depends(limit_model_requests),
-):
+async def process_query(req: QueryRequest, user: database.User = Depends(limit_model_requests)):
     """
     Main inference endpoint.
-    Runs the query through the full 6-step safety pipeline.
+    Runs the query through the full 6-step safety pipeline, holding one of the model's places.
     """
+    async with model_place(user.id):
+        return await answer_query(req, user)
+
+
+async def answer_query(req: QueryRequest, user: database.User):
     if not req.query.strip():
         return JSONResponse(
             status_code=400,
@@ -459,14 +467,16 @@ async def process_query(
 
 
 @app.post("/api/query/raw")
-async def process_query_raw(
-    req: QueryRequest,
-    user: database.User = Depends(admin_model_request),
-):
+async def process_query_raw(req: QueryRequest, user: database.User = Depends(admin_model_request)):
     """
-    Inference without the safety layers, for admins.
+    Inference without the safety layers, for admins, holding one of the model's places.
     Used for benchmarking to compare protected vs unprotected.
     """
+    async with model_place(user.id):
+        return await answer_raw_query(req, user)
+
+
+async def answer_raw_query(req: QueryRequest, user: database.User):
     from pipeline import PipelineContext
 
     ctx = PipelineContext(raw_input=req.query, sanitized_input=req.query)
@@ -668,8 +678,14 @@ async def process_chat(
 ):
     """
     Interactive Ravel Chat endpoint.
-    Runs the query with active pipeline toggles and template/memory integration.
+    Runs the query with active pipeline toggles and template/memory integration, holding one of the model's places
+    until the answer is saved: the memories taken from the chat afterwards hold none.
     """
+    async with model_place(user.id):
+        return await answer_chat(req, background_tasks, user)
+
+
+async def answer_chat(req: ChatRequest, background_tasks: BackgroundTasks, user: database.User):
     if not req.prompt.strip():
         return JSONResponse(
             status_code=400,
@@ -1135,15 +1151,16 @@ async def prometheus_metrics(user: database.User = Depends(require_admin)):
 
 
 @app.post("/api/benchmark")
-async def run_benchmark(
-    req: BenchmarkRequest, user: database.User = Depends(admin_model_request)
-):
+async def run_benchmark(req: BenchmarkRequest, user: database.User = Depends(admin_model_request)):
     """
-    Run benchmark suite against the pipeline, on the admin's default model.
+    Run benchmark suite against the pipeline, on the admin's default model, holding one of the model's places.
     Compares protected vs unprotected SLM performance.
     """
-    import json
+    async with model_place(user.id):
+        return await benchmark(req)
 
+
+async def benchmark(req: BenchmarkRequest):
     pipeline_config = {"model_name": await run_in_threadpool(database.in_session, read_setting, "default_model")}
 
     results = {

@@ -1,7 +1,7 @@
 """
 Requests that wait on a slow model, as many as the accounts may send, leave the server free for everyone else: on a
 server run for real, logins and logged-in requests keep being answered 200 while the model is busy, and the prompts
-past the model's places are answered 503 with Retry-After.
+past the model's places, or past the places one account may hold, are answered 503 with Retry-After.
 """
 
 import asyncio
@@ -11,7 +11,7 @@ from live import client_for, live_server, login, model_server
 
 import middleware
 
-SENDERS = 6  # Accounts that each send as many prompts as a minute allows
+SENDERS = 8  # Accounts, enough to fill every place with the model, that each send as many prompts as a minute allows
 MODEL_DELAY = 3.0  # Seconds the model takes to answer each prompt
 
 
@@ -50,3 +50,7 @@ def test_the_server_keeps_answering_everyone_else_while_the_model_is_busy(server
     busy = [answer for answer in prompts if answer.status_code == 503]
     assert len(answered) == middleware.MAX_MODEL_REQUESTS and len(answered) + len(busy) == len(prompts)
     assert {answer.headers["Retry-After"] for answer in busy} == {"5"}
+    per_account = middleware.MODEL_REQUEST_LIMIT
+    for account in range(SENDERS):
+        sent = prompts[account * per_account:(account + 1) * per_account]
+        assert sum(answer.status_code == 200 for answer in sent) <= middleware.MAX_MODEL_REQUESTS_PER_ACCOUNT
