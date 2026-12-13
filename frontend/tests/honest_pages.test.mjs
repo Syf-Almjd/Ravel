@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 // What the pages show is what the server does: nothing is made up in the browser and presented as real.
@@ -83,4 +83,8 @@ test('the guard and the DoLa check are described as what they are, not as readin
 
 test('the dashboard lists no node that the server does not have', () => {
   assert.equal(source('pages/dashboard.vue').includes('Provider API Proxy'), false)
+})
+
+test('the app has no page unrelated to Ravel', () => {
+  assert.equal(existsSync(new URL('../app/pages/retro.vue', import.meta.url)), false)
 })
