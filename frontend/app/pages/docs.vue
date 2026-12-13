@@ -65,20 +65,19 @@
   "enable_guard": true,       // Toggle activation SVM classifier
   "enable_ease": true,        // Toggle reasoning routing
   "enable_drag": true,        // Toggle vector RAG injections
-  "enable_dola": true         // Toggle layer contrast decoding
+  "enable_dola": true         // Toggle the hallucination check on the answer
 }</pre>
 
             <h6 class="margin-top-sm">Response Content (JSON)</h6>
             <pre class="code-box-display select-text">{
   "response": "string",       // Sanitized generation response
   "metrics": {
-    "ttft_ms": 32.4,          // Time to first token
     "guard_slm_ms": 2.1,      // SVM check overhead
     "ease_ms": 1.2,           // EASE overhead
     "drag_ms": 15.6,          // DRAG search overhead
-    "dola_ms": 420.2,         // DoLa contrast decoding latency
+    "dola_ms": 0.4,           // Hallucination check on the answer
     "total_latency_ms": 485.4,// Roundtrip latency
-    "ris_score": 0.92,        // Reasoning Integrity Score
+    "ris_score": 0.92,        // Response Integrity Score
     "safeguarded": true,      // Active defense state
     "applied_cot": false,     // CoT reasoning triggered
     "blocked": false          // Block verdict
