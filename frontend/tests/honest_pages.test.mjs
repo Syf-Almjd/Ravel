@@ -80,3 +80,7 @@ test('the guard and the DoLa check are described as what they are, not as readin
     }
   }
 })
+
+test('the dashboard lists no node that the server does not have', () => {
+  assert.equal(source('pages/dashboard.vue').includes('Provider API Proxy'), false)
+})
