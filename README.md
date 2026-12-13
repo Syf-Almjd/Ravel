@@ -259,7 +259,7 @@ Please review our [Security Policy](SECURITY.md) for details on supported versio
 
 ## 🤝 Contributing
 
-We welcome contributions from the AI security, NLP, and open-source developer communities! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions and code guidelines, and review our [Code of Conduct](CODE_OF_CONDUCT.md).
+We welcome contributions from the AI security, NLP, and open-source developer communities! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions and code guidelines, and review our [Code of Conduct](CODE_OF_CONDUCT.md). What changed, and in which pull request, is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
