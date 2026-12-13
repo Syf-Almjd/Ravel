@@ -156,12 +156,9 @@ def test_a_stopping_server_ends_a_request_still_open_and_exits_within_the_shutdo
         # uvicorn ends by raising the signal it caught again: exit -15 here, 0 as PID 1 in a container
         assert live.process.wait(10) in (0, -signal.SIGTERM)
         assert time.monotonic() - started < 5
-        try:  # told to send it again, in JSON, and the connection closed
-            r = read_reply(sock, timeout=2)
-            assert r.status == 503 and r.json["error"]["code"] == "shutting_down" and r.headers["connection"] == "close"
-            assert closed_within(sock, 2)
-        except ConnectionError:  # or only closed: on Python 3.11 the process can end before the answer is written
-            pass
+        r = read_reply(sock, timeout=2)  # told to send it again, in JSON, and the connection closed
+        assert r.status == 503 and r.json["error"]["code"] == "shutting_down" and r.headers["connection"] == "close"
+        assert closed_within(sock, 2)
         assert all(isinstance(line, dict) for line in live.log_lines())  # every line JSON, the ending included
         assert "hel" not in live.log()
     finally:
