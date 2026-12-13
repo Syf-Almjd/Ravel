@@ -81,7 +81,7 @@ Every failure is a `RavelError` with a `code`. It also has a `status` and a `req
 | Class | When |
 |---|---|
 | `RavelAuthError` | 401: no API key, or the wrong one |
-| `RavelUnavailableError` | 503 (`starting`, `overloaded`) or 504 (`timeout`). Has `retryAfterSeconds` |
+| `RavelUnavailableError` | 503 (`starting`, `overloaded`, `shutting_down`) or 504 (`timeout`). Has `retryAfterSeconds` |
 | `RavelApiError` | Any other error answer: 422 `invalid_request`, 413 `text_too_large`, `batch_too_large`, ... For a 422, `details` lists each field that is not valid, as `{ field, message }` |
 | `RavelTimeoutError` | No answer within `timeoutMs` |
 | `RavelConnectionError` | The server can't be reached. The cause is in `cause` |

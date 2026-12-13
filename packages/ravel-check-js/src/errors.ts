@@ -45,7 +45,7 @@ export class RavelApiError extends RavelError {
 /** 401: no API key, or the wrong one. */
 export class RavelAuthError extends RavelApiError {}
 
-/** 503 or 504: the server is starting, overloaded, or a check took too long. Worth one retry after `retryAfterSeconds`. */
+/** 503 or 504: the server is starting, overloaded or stopping, or a check took too long. Worth one retry after `retryAfterSeconds`. */
 export class RavelUnavailableError extends RavelApiError {
   /** From the Retry-After header, when the server sent one. */
   readonly retryAfterSeconds: number | undefined;

@@ -7,6 +7,7 @@ import time
 import pytest
 from live_server import KEY, HeldCheck, InProcess, open_request, read_reply
 
+from ravel.server import serving
 from ravel.server.app import create_app
 from ravel.server.settings import Settings
 
@@ -15,9 +16,10 @@ from ravel.server.settings import Settings
 def held():
     servers = []
 
-    def start(**settings):
+    def start(**options):
         check = HeldCheck()
-        server = InProcess(create_app(Settings(api_key=KEY, **settings), check_fn=check))
+        settings = Settings(api_key=KEY, **options)  # served as `ravel-security serve` serves it
+        server = InProcess(create_app(settings, check_fn=check), **serving.uvicorn_options(settings))
         servers.append((server, check))
         return server, check
 
@@ -113,3 +115,37 @@ def test_a_full_pool_refuses_a_check_before_its_body_is_read(held):
     check.go.set()
     running.join(10)
     assert first[0].status == 200
+
+
+def assert_shutting_down(r) -> None:
+    assert r.status == 503 and r.headers["content-type"] == "application/json", (r.status, r.body)
+    assert r.json["error"]["code"] == "shutting_down" and r.headers["connection"] == "close"
+
+
+def test_checks_still_queued_when_the_server_stops_are_answered_503_at_once(held):
+    server, check = held(threads=1, max_queue=2, shutdown_timeout=5)
+    running, first = in_background(server)
+    assert check.entered.acquire(timeout=10)
+    queued = [in_background(server) for _ in range(2)]
+    time.sleep(0.3)  # both wait in the queue
+    started = time.monotonic()
+    server.server.should_exit = True  # what SIGTERM does
+    for thread, _ in queued:
+        thread.join(3)
+    assert time.monotonic() - started < 2  # at once, not after the 5 s the server waits for open requests
+    for _, box in queued:
+        assert_shutting_down(box[0])
+    check.go.set()  # the check that was running is still answered
+    running.join(10)
+    assert first[0].status == 200
+    assert not check.entered.acquire(timeout=0.2)  # the queued checks never ran
+
+
+def test_a_check_still_running_when_the_shutdown_wait_ends_is_answered_503_in_json(held, caplog):
+    server, check = held(threads=1, shutdown_timeout=0.5)
+    thread, box = in_background(server)
+    assert check.entered.acquire(timeout=10)
+    server.server.should_exit = True
+    thread.join(5)
+    assert_shutting_down(box[0])
+    assert "Exception in ASGI application" not in caplog.text

@@ -7,14 +7,15 @@
 - One process serves at most RAVEL_MAX_CONNECTIONS open connections; a request on a connection past that is answered
   503 by uvicorn, in plain text.
 - A request's headers may be at most MAX_HEADER_BYTES.
-- A stopping server (SIGTERM, `docker stop`) waits RAVEL_SHUTDOWN_TIMEOUT seconds for requests still open, then ends
-  them and exits.
+- A stopping server (SIGTERM, `docker stop`) answers the checks still queued at once (the Gate's stop), waits
+  RAVEL_SHUTDOWN_TIMEOUT seconds for requests still open, then ends them and exits.
 - WebSocket upgrades are not served."""
 
 import functools
 
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
+from .gate import STOP_KEY
 from .settings import Settings
 
 KEEP_ALIVE = 5
@@ -37,6 +38,13 @@ class HeaderDeadlineProtocol(H11Protocol):
     def on_response_complete(self) -> None:
         self._arm()  # before uvicorn reads a request already waiting on this connection
         super().on_response_complete()
+
+    def shutdown(self) -> None:
+        """uvicorn calls this on each open connection as it begins to stop, before it waits for the requests."""
+        stop = self.app_state.get(STOP_KEY)  # put there by the Gate at start-up
+        if stop is not None:
+            stop()
+        super().shutdown()
 
     def connection_lost(self, exc) -> None:
         if self._header_timer is not None:
