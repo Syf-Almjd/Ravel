@@ -8,8 +8,10 @@ import asyncio
 import pytest
 from live import client_for, live_server, login
 
-ROOM = 5  # The account limits the server is given, for conversations and for memories
-SENT = 45  # Of each, so that the 90 together stay under the requests that may use the database at once (100)
+import database
+
+ROOM = 3  # The account limits the server is given, for conversations and for memories
+SENT = database.MAX_DB_REQUESTS_PER_CALLER // 2  # Of each, so that together they are as many as one account may send
 
 
 @pytest.fixture

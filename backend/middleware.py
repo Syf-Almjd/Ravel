@@ -275,13 +275,16 @@ def _extract_token(request: Request) -> str | None:
 def token_claims(request: Request) -> dict:
     """The claims of the request's token, checked without the database. Raises 401 when there is no token, or none
     this server signed that is still in date. Routes check it before they take a database place, so a request
-    without a valid token takes none."""
+    without a valid token takes none, and one with a token counts against its account's places."""
     token = _extract_token(request)
     if token:
         try:
-            return decode_jwt(token)
+            claims = decode_jwt(token)
         except HTTPException:
             pass
+        else:
+            request.state.account_id = claims["sub"]  # Whose database places the request counts against (get_db)
+            return claims
     raise HTTPException(status_code=401, detail="Authentication required")
 
 
