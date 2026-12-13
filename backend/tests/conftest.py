@@ -5,11 +5,15 @@ Pytest configuration and shared fixtures for Ravel LLM Security.
 import asyncio
 import os
 import sys
+import tempfile
 
 # Ensure backend directory is in sys.path
 BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
+
+# The files the server writes (its database, signing key and policy) go to a directory of the tests' own
+os.environ["RAVEL_DATA_DIR"] = tempfile.mkdtemp(prefix="ravel-tests-")
 
 import bcrypt
 import pytest

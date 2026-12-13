@@ -23,15 +23,17 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import declarative_base, relationship, scoped_session, sessionmaker
 
+import config
+
 
 def utc_now() -> datetime:
     """Return timezone-aware current UTC time."""
     return datetime.now(UTC)
 
 # ─── Database Path ───────────────────────────────────────────
-# We store the database file in backend/data/ravel.db
+# The database file is ravel.db in the data directory (config.DATA_DIR)
 
-DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
+DATA_DIR = config.DATA_DIR
 os.makedirs(DATA_DIR, exist_ok=True)  # Create the data folder if it doesn't exist
 
 DB_PATH = os.path.join(DATA_DIR, "ravel.db")
