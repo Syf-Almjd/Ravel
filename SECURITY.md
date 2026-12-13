@@ -8,7 +8,7 @@ Ravel actively maintains and provides security updates for the following version
 | --------- | ------- | --------- |
 | Ravel platform, the server and web app (`ravel-platform`) | 2.x | :white_check_mark: |
 | Ravel platform | < 2.0 | :x: |
-| `ravel-security`, the check engine (`packages/ravel-check`; until its first release on PyPI, installed from GitHub) | 0.1.x | :white_check_mark: |
+| `ravel-security`, the check engine (`packages/ravel-check`; until its first release on PyPI, installed from GitHub) | 0.2.x | :white_check_mark: |
 
 The platform's version is the one the server reports (`version` in `backend/app.py`, shown at `/openapi.json` when the API docs are on); the engine's is `ravel.__version__`.
 
