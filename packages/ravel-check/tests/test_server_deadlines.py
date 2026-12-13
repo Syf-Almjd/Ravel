@@ -96,10 +96,21 @@ def test_headers_held_incomplete_over_the_size_limit_are_refused(quick):
     assert read_reply(headers_in_two_pieces(quick.port, 4_000)).status == 200
 
 
+def test_an_idle_kept_alive_connection_is_closed_after_5_s(server):
+    sock = socket.create_connection(("127.0.0.1", server.port))
+    sock.sendall(b"GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+    assert read_reply(sock).status == 200
+    assert not closed_within(sock, 4.5)  # the header deadline (10 s) is not the one that closes it
+    assert closed_within(sock, 1)
+
+
 def test_connections_past_the_cap_are_refused_until_one_closes():
     live = Live(RAVEL_API_KEY=KEY, RAVEL_MAX_CONNECTIONS="2")
     try:
-        held = [socket.create_connection(("127.0.0.1", live.port)) for _ in range(2)]
+        held = [socket.create_connection(("127.0.0.1", live.port))]
+        time.sleep(0.2)
+        assert live.request("GET", "/v1/health", key=None).status == 200  # two open: the one held, and this one
+        held.append(socket.create_connection(("127.0.0.1", live.port)))
         time.sleep(0.2)
         assert live.request("GET", "/v1/health", key=None).status == 503
         for sock in held:

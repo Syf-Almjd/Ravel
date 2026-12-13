@@ -1,6 +1,8 @@
 """Checks run on a bounded pool of threads, off the event loop. These tests serve the app with uvicorn in a thread,
 on a real socket, with a check function that waits until the test lets it go, so a check can be held mid-way."""
 
+import asyncio
+import json
 import threading
 import time
 
@@ -9,6 +11,7 @@ from live_server import KEY, HeldCheck, InProcess, open_request, read_reply
 
 from ravel.server import serving
 from ravel.server.app import create_app
+from ravel.server.gate import Gate
 from ravel.server.settings import Settings
 
 
@@ -149,3 +152,68 @@ def test_a_check_still_running_when_the_shutdown_wait_ends_is_answered_503_in_js
     thread.join(5)
     assert_shutting_down(box[0])
     assert "Exception in ASGI application" not in caplog.text
+
+
+def test_a_pool_that_fills_while_the_body_is_read_is_answered_503_overloaded(held):
+    server, check = held(threads=1, max_queue=0)
+    body = json.dumps({"text": "hello"}).encode()
+    sock = open_request(server.port, length=len(body), sent=body[:3])  # the pool is empty: no early refusal
+    time.sleep(0.2)
+    running, first = in_background(server)
+    assert check.entered.acquire(timeout=10)  # now every place is taken
+    sock.sendall(body[3:])
+    r = read_reply(sock)
+    assert r.status == 503 and r.json["error"]["code"] == "overloaded" and r.headers["retry-after"] == "1"
+    check.go.set()
+    running.join(10)
+    assert first[0].status == 200
+
+
+def test_a_request_without_the_key_is_answered_401_even_when_the_pool_is_full(held):
+    server, check = held(threads=1, max_queue=0)
+    running, _ = in_background(server)
+    assert check.entered.acquire(timeout=10)
+    r = server.request("POST", "/v1/check", {"text": "hello"}, key=None)
+    assert r.status == 401 and r.json["error"]["code"] == "unauthorized"  # the key first, then the early refusals
+    check.go.set()
+    running.join(10)
+
+
+def test_a_body_that_arrives_once_the_server_is_stopping_is_not_checked(held):
+    server, check = held(threads=1, shutdown_timeout=5)
+    body = json.dumps({"text": "hello"}).encode()
+    sock = open_request(server.port, length=len(body), sent=body[:3])
+    time.sleep(0.2)
+    server.server.should_exit = True
+    time.sleep(0.5)  # stopping, and waiting for this request
+    sock.sendall(body[3:])
+    assert_shutting_down(read_reply(sock))
+    assert not check.entered.acquire(timeout=0.2)
+
+
+def test_once_stopping_a_check_is_refused_before_its_body_is_read():
+    app = create_app(Settings(api_key=KEY), check_fn=HeldCheck())
+    assert app.precheck("/v1/check")[1] == "starting"
+    app.stop()
+    for path in ("/v1/check", "/v1/check/batch"):
+        status, code, _, headers = app.precheck(path)
+        assert (status, code, headers) == (503, "shutting_down", {"connection": "close"})
+    assert app.precheck("/v1/version") is None
+
+
+def test_a_request_the_server_cancels_as_it_stops_is_answered_503_and_its_connection_closed():
+    async def cancelled(scope, receive, send):  # what uvicorn does to a request still open after the shutdown wait
+        raise asyncio.CancelledError
+
+    async def receive():
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/v1/check", "headers": [(b"content-type", b"application/json")]}
+    asyncio.run(Gate(cancelled, Settings())(scope, receive, send))
+    assert sent[0]["status"] == 503 and (b"connection", b"close") in sent[0]["headers"]
+    assert json.loads(sent[1]["body"])["error"]["code"] == "shutting_down"
