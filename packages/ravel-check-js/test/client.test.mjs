@@ -195,6 +195,26 @@ test("no answer within timeoutMs is a RavelTimeoutError", async () => {
   assert.ok(Date.now() - started < 2000);
 });
 
+test("a body that stops after the headers is a RavelTimeoutError: the time limit covers the whole answer", async () => {
+  handler = (_req, res) => {
+    res.writeHead(200, { "content-type": "application/json", "content-length": "1000" });
+    res.write('{"blocked": '); // and nothing more
+  };
+  const started = Date.now();
+  await assert.rejects(client({ timeoutMs: 150 }).check("x"), (e) => e instanceof RavelTimeoutError && e.code === "client_timeout");
+  assert.ok(Date.now() - started < 2000);
+});
+
+test("the default time limit is 5000 ms", async () => {
+  handler = () => {}; // never answers
+  const c = new RavelClient({ baseUrl: url, apiKey: KEY });
+  assert.equal(c.timeoutMs, 5000);
+  const started = Date.now();
+  await assert.rejects(c.check("x"), RavelTimeoutError);
+  const took = Date.now() - started;
+  assert.ok(took >= 4900 && took < 6500, `${took} ms`);
+});
+
 test("a server that can't be reached is a RavelConnectionError with the cause", async () => {
   const closed = http.createServer();
   await new Promise((resolve) => closed.listen(0, "127.0.0.1", resolve));
@@ -400,6 +420,7 @@ test("a text too large on its own gets a verdict that blocks for its size; the o
   assert.deepEqual(verdicts[1].reasons.map((r) => [r.stage, r.code, r.category, r.blocks, r.spanUtf16]), [
     ["client", "too_large", "size", true, null],
   ]);
+  assert.equal(verdicts[1].reasons[0].detail, "not checked: the server refused the text as too large (text_too_large)");
   assert.ok(!verdicts[0].blocked && !verdicts[2].blocked);
 });
 
