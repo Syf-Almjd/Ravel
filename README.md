@@ -8,6 +8,8 @@
 
 > **Check the prompts sent to a small language model, and score its answers, without a second model call.**
 
+**Only need the checks?** Ravel's check engine is a package of its own, `ravel-security`. It comes as a Python library, an HTTP server with a Docker image, and a TypeScript client. Read [docs/engine.md](docs/engine.md). If you are a coding agent adding it to an app, follow [docs/for-agents.md](docs/for-agents.md).
+
 Ravel is a runtime security platform for Small Language Models (SLMs) and the agents built on them. Many AI guardrails ask a second LLM to judge each request (LLM-as-a-judge), which adds a model call to every request.
 
 Ravel takes another approach, **Selective Compute Defense-in-Depth**: a multi-stage pipeline of heuristics and a calibrated classifier that runs before the model, asks the model to reason step by step (Chain-of-Thought) only when a query looks complex, and scores the answer afterwards.
@@ -138,11 +140,11 @@ cd Ravel
 python3.11 -m venv .venv
 source .venv/bin/activate
 
-# Install dependencies and Ravel's checks (the ravel-check package, which carries the guard model)
+# Install dependencies and Ravel's checks (the ravel-security package in packages/ravel-check, which carries the guard model)
 pip install -r backend/requirements.txt ./packages/ravel-check
 pip install pytest pytest-asyncio httpx ruff
 
-# Seed Vector DB (the guard model ships inside ravel-check; there is nothing to train)
+# Seed Vector DB (the guard model ships inside ravel-security; there is nothing to train)
 python backend/scripts/seed_chromadb.py
 python backend/scripts/generate_templates.py
 

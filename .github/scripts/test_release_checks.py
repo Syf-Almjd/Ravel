@@ -1,0 +1,70 @@
+"""Tests for release_checks.py, run in CI by the release-checks job. The assets check guards a step that runs only on
+a release tag, so it is tested here, on every pull request."""
+
+import release_checks
+from release_checks import check_assets, release_files
+
+VERSION = "1.2.3"
+
+
+def make(directory, names):
+    for name in names:
+        (directory / name).write_bytes(b"x")
+    return directory
+
+
+def test_the_release_files_are_the_wheel_the_sdist_the_npm_package_and_the_schema():
+    assert release_files(VERSION) == {
+        "ravel_security-1.2.3-py3-none-any.whl",
+        "ravel_security-1.2.3.tar.gz",
+        "ravel-security-1.2.3.tgz",
+        "ravel-security-1.2.3-openapi.json",
+    }
+
+
+def test_exactly_the_release_files_pass(tmp_path):
+    assert check_assets(make(tmp_path, release_files(VERSION)), VERSION) == []
+
+
+def test_a_build_record_or_any_other_file_fails(tmp_path):
+    make(tmp_path, [*release_files(VERSION), "Syf-Almjd~Ravel~2ER68H.dockerbuild"])
+    assert check_assets(tmp_path, VERSION) == [f"{tmp_path}/Syf-Almjd~Ravel~2ER68H.dockerbuild is not a file a "
+                                               "release attaches"]
+
+
+def test_a_missing_file_or_another_version_fails(tmp_path):
+    make(tmp_path, [name for name in release_files(VERSION) if not name.endswith(".tgz")])
+    assert check_assets(tmp_path, VERSION) == [f"{tmp_path}/ravel-security-1.2.3.tgz is missing"]
+    assert len(check_assets(tmp_path, "1.2.4")) == 7  # three of 1.2.3 that don't belong, four of 1.2.4 missing
+
+
+def test_a_directory_or_a_link_in_place_of_a_file_fails(tmp_path):
+    names = sorted(release_files(VERSION))
+    make(tmp_path, names[1:])
+    (tmp_path / names[0]).mkdir()
+    assert check_assets(tmp_path, VERSION) == [f"{tmp_path}/{names[0]} is not a file"]
+    (tmp_path / names[0]).rmdir()
+    (tmp_path / names[0]).symlink_to(tmp_path / names[1])
+    assert check_assets(tmp_path, VERSION) == [f"{tmp_path}/{names[0]} is not a file"]
+
+
+def test_an_empty_or_missing_directory_fails(tmp_path):
+    assert len(check_assets(tmp_path, VERSION)) == 4
+    assert len(check_assets(tmp_path / "absent", VERSION)) == 4
+
+
+def test_the_pin_pattern_finds_each_form_and_no_file_name():
+    line = ('npm install ravel-security@1.2.3; pip install "ravel-security[server]==1.2.3"; '
+            "ghcr.io/syf-almjd/ravel-security:1.2.3; pypi.org/pypi/ravel-security/1.2.3/json; version 1.2.3; "
+            '"version": "1.2.3"; ravel-security-9.9.9.tgz; ravel-security:<version>')
+    assert release_checks.PIN.findall(line) == ["1.2.3"] * 6
+
+
+def test_the_release_builds_and_runs_the_image_with_the_steps_every_pull_request_runs():
+    import yaml  # a local reusable workflow is not an action pinned by commit, so the release copies the steps
+
+    workflows = release_checks.ROOT / ".github" / "workflows"
+    pull_request = yaml.safe_load((workflows / "engine-image.yml").read_text())["jobs"]["image"]
+    release = yaml.safe_load((workflows / "release.yml").read_text())["jobs"]["image-test"]
+    assert release["steps"] == pull_request["steps"]
+    assert release["needs"] == "verify" and release["permissions"] == {"contents": "read"}
