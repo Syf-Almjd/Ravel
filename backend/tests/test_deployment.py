@@ -158,3 +158,10 @@ def test_ci_audits_the_backend_and_each_skipped_advisory_names_its_package_and_r
     with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
         steps = [step.get("run", "") for job in yaml.safe_load(f)["jobs"].values() for step in job["steps"]]
     assert any("pip-audit -r backend/requirements.txt" in run and ".pip-audit-ignore" in run for run in steps)
+
+
+def test_the_image_takes_none_of_the_files_the_server_writes():
+    with open(os.path.join(ROOT, ".dockerignore")) as f:
+        ignored = f.read().split()
+    for name in (".secret_key", "security_policy.yaml", "*.db", "chroma_db"):
+        assert f"backend/data/{name}" in ignored, name
