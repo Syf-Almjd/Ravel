@@ -127,3 +127,19 @@ def test_every_backend_requirement_has_an_upper_bound_and_none_is_unused():
     requirements = [line for line in lines if line]
     assert requirements and all(",<" in line for line in requirements), requirements
     assert not [line for line in requirements if line.startswith("langchain")]
+
+
+def test_every_action_ci_uses_is_pinned_by_commit_and_dependabot_updates_them():
+    import re
+
+    workflows = os.path.join(ROOT, ".github", "workflows")
+    uses = [
+        line.split("uses:")[1].split("#")[0].strip()
+        for name in os.listdir(workflows)
+        for line in open(os.path.join(workflows, name))
+        if "uses:" in line
+    ]
+    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", use) for use in uses), uses
+    with open(os.path.join(ROOT, ".github", "dependabot.yml")) as f:
+        ecosystems = {update["package-ecosystem"] for update in yaml.safe_load(f)["updates"]}
+    assert {"pip", "npm", "github-actions", "docker"} <= ecosystems
