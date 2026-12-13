@@ -6,6 +6,7 @@ Changes to the Ravel engine, the `ravel` package in this folder. Versions follow
 
 ### Changed (callers should check these)
 
+- **The package is named `ravel-security`**, on PyPI, on npm and as the image; it was `ravel-check`. The import name is still `ravel`.
 - **`Finding.span` points into the text passed to `check()`**, not into `sanitized_text`: `text[start:end]` is what matched, whichever reading of the text found it. Positions count code points, as Python strings do. A caller that sliced `sanitized_text` with a span must slice the original text instead.
 - **Size limits are measured on the text as passed to `check()`**, before anything is removed: its UTF-8 bytes, with a lone surrogate counted as 3, and its words split on whitespace. They were measured on the cleaned text, so invisible characters did not count towards `max_bytes`. This is what the README always said.
 - **The classifier is retrained** on six openly licensed public datasets (`training/`), with the same family of model: TF-IDF features, now words and characters, and a linear SVM with calibrated probabilities. On a held-out part of those datasets, the classifier alone:
@@ -36,6 +37,8 @@ Changes to the Ravel engine, the `ravel` package in this folder. Versions follow
 - The `control_characters` finding (category `hidden_characters`, does not block): control characters other than whitespace, such as NUL and ESC, are kept in `sanitized_text`, counted, and read past by detection. They were not reported before.
 - `training/`: the datasets, each pinned to a commit and to the sha256 of its files; 100 ordinary sentences written for the evaluation; the training script; and the evaluation, which writes the model and its hashes into the package. The numbers are in the README under "The classifier, measured".
 - This changelog.
+- An HTTP server for the check, `ravel-security serve` (`pip install "ravel-security[server]"`), and its Docker image, `ghcr.io/syf-almjd/ravel-security`: `POST /v1/check` and `POST /v1/check/batch` answer `check()`'s verdict as JSON, with the policy as a preset (`default`, `documents`) or the fields of `Policy`, `indirect_blocks` included. It has an API key, limits on body and text size, time limits for slow clients, a bounded pool of check threads, and a log that never holds the text ([docs/engine.md](../../docs/engine.md)). The library does not import it, and the package without the `server` extra installs none of its dependencies.
+- A TypeScript client for the server, `ravel-security` on npm (`packages/ravel-check-js`), with `failClosed` for when there is no verdict and `spanUtf16` for slicing a JavaScript string.
 
 ### Removed
 
