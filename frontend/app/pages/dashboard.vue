@@ -114,11 +114,6 @@
                   {{ ollamaOnline ? 'Connected' : 'Offline' }}
                 </span>
               </div>
-              <div class="node-item">
-                <span class="status-dot"></span>
-                <span class="node-name font-semibold text-secondary">Provider API Proxy</span>
-                <span class="node-val badge badge-info">Idle</span>
-              </div>
             </div>
           </div>
         </div>

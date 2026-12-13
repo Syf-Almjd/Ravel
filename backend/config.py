@@ -9,6 +9,28 @@ import os
 import re
 from urllib.parse import urlsplit
 
+# Where the server writes its database, its token signing key, its security policy and its knowledge store:
+# RAVEL_DATA_DIR, else backend/data, beside the data the server ships with.
+DEFAULT_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+DATA_DIR = os.environ.get("RAVEL_DATA_DIR") or DEFAULT_DATA_DIR
+WRITTEN_FILES = ("ravel.db", ".secret_key", "security_policy.yaml", "chroma_db")
+
+
+def check_data_dir():
+    """Refuse to start in a new data directory while the files the server wrote are still in backend/data and not
+    in the new one: it would start with no accounts and a new signing key."""
+    if os.path.realpath(DATA_DIR) == os.path.realpath(DEFAULT_DATA_DIR):
+        return
+    left = [name for name in WRITTEN_FILES
+            if os.path.exists(os.path.join(DEFAULT_DATA_DIR, name)) and not os.path.exists(os.path.join(DATA_DIR, name))]
+    if left:
+        verb = "is" if len(left) == 1 else "are"
+        raise RuntimeError(
+            f"RAVEL_DATA_DIR is {DATA_DIR}, but {', '.join(left)} {verb} still in {DEFAULT_DATA_DIR}: stop the server, "
+            f"move {', '.join(WRITTEN_FILES[:-1])} and {WRITTEN_FILES[-1]} from {DEFAULT_DATA_DIR} into {DATA_DIR}, "
+            "then start it again."
+        )
+
 # ─── SLM Backend ─────────────────────────────────────────────
 # These control which AI model Ravel talks to for generating responses.
 # Ollama is a local model runner — you can swap to any model it supports.
@@ -40,7 +62,7 @@ EASE_COT_THRESHOLD = 0.70      # Score below 0.7 → complex → COT; above → 
 # ─── DRAG / RAG (Step 4) ─────────────────────────────────────
 # DRAG fetches relevant knowledge from a vector database (ChromaDB)
 # to give the model extra context so it doesn't hallucinate.
-CHROMA_PERSIST_DIR = "data/chroma_db"  # Where ChromaDB stores its data on disk
+CHROMA_PERSIST_DIR = os.path.join(DATA_DIR, "chroma_db")  # Where ChromaDB stores its data on disk
 CHROMA_COLLECTION = "fact_cards"        # The name of our knowledge collection
 RAG_TOP_K = 3                  # How many relevant documents to fetch
 RAG_MIN_RELEVANCE = 0.65       # Only use documents that are 65%+ similar to the query
@@ -63,16 +85,11 @@ RIS_WEIGHTS = {
 RIS_HIGH_THRESHOLD = 80   # Score ≥ 80 → PASS (response is good)
 RIS_LOW_THRESHOLD = 50    # Score < 50 → BLOCK (response is bad), between = WARN
 
-# ─── Telemetry ───────────────────────────────────────────────
-# Controls whether we track metrics (query counts, latencies, scores).
-TELEMETRY_ENABLED = True  # Set to False to disable all tracking
-
 # ─── Server ──────────────────────────────────────────────────
-# Where the FastAPI server listens and where to find the frontend files.
+# Where the FastAPI server listens.
 # `python app.py` listens on this machine only. Set HOST=0.0.0.0 to listen on every network interface.
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))  # The port the API runs on
-FRONTEND_DIR = "../frontend"  # Path to the Nuxt frontend (for serving static files)
 
 
 def origins(value: str) -> list[str]:
@@ -113,9 +130,6 @@ MAX_BODY_BYTES = body_limit(os.environ.get("RAVEL_MAX_BODY_BYTES"))
 API_DOCS = os.environ.get("RAVEL_API_DOCS", "").strip().lower() == "true"
 
 # ─── Auth & Database ──────────────────────────────────────────
-DATABASE_URL = "sqlite:///data/ravel.db"  # SQLite database file location
 JWT_EXPIRY_HOURS = 24       # How long a login token stays valid (24 hours)
-RATE_LIMIT_AUTH = 5         # Max login attempts per minute (prevents brute force)
 MEMORY_EXTRACTION_ENABLED = True   # Whether to auto-extract memories from chats
-MAX_MEMORIES_PER_USER = 500        # Cap on how many memories a user can store
 

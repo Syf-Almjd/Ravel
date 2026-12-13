@@ -20,7 +20,7 @@ for small language models (SLMs) that have limited context windows.
 """
 
 import json
-import os
+import logging
 
 import config
 from pipeline import PipelineContext
@@ -42,10 +42,7 @@ def _get_collection():
     try:
         import chromadb
 
-        persist_dir = os.path.join(
-            os.path.dirname(__file__), "..", config.CHROMA_PERSIST_DIR
-        )
-        _chroma_client = chromadb.PersistentClient(path=persist_dir)
+        _chroma_client = chromadb.PersistentClient(path=config.CHROMA_PERSIST_DIR)
 
         # Get or create the collection (like a table in a database)
         # cosine similarity measures how "close" two meanings are (1 = identical)
@@ -56,7 +53,7 @@ def _get_collection():
         return _collection
     except Exception as e:
         # ChromaDB not available — log warning and safely skip RAG
-        print(f"  [RAG] ChromaDB initialization skipped: {e}")
+        logging.getLogger("ravel").warning("ChromaDB is not available, so no fact cards are added: %s", e)
         return None
 
 

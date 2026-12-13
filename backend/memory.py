@@ -18,6 +18,7 @@ Memory lifecycle:
 """
 
 import json
+import logging
 import re
 import uuid
 from dataclasses import replace
@@ -112,8 +113,8 @@ async def extract_memories(
                         })
             return valid
 
-    except Exception as e:
-        print(f"  Memory extraction failed: {e}")
+    except Exception:
+        logging.getLogger("ravel").exception("Memory extraction failed")
         return []
 
 

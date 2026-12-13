@@ -5,13 +5,24 @@ Pytest configuration and shared fixtures for Ravel LLM Security.
 import asyncio
 import os
 import sys
+import tempfile
 
 # Ensure backend directory is in sys.path
 BACKEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
+# The files the server writes (its database, signing key and policy) go to a directory of the tests' own
+os.environ["RAVEL_DATA_DIR"] = tempfile.mkdtemp(prefix="ravel-tests-")
+
+import config
+
+# The tests' data directory stands in for backend/data too, so that files a developer's own server left there don't
+# stop the tests' server from starting (config.check_data_dir has tests of its own)
+config.DEFAULT_DATA_DIR = config.DATA_DIR
+
 import bcrypt
+import httpx
 import pytest
 from app import app
 from fastapi.testclient import TestClient
@@ -20,6 +31,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import database
+import memory
 from database import Base, User, get_db
 from middleware import create_jwt
 
@@ -82,6 +94,35 @@ def nothing_blocking_on_the_event_loop(monkeypatch):
     for each in engines:
         event.remove(each, "before_cursor_execute", on_query)
     assert not seen, f"done on the event loop: {seen[:3]}"
+
+
+STAND_IN_ANSWER = "A reply from the stand-in model."
+
+
+@pytest.fixture(autouse=True)
+def model_stand_in(monkeypatch):
+    """No test reaches a real model server: the pipeline's prompts are answered by a stand-in, which knows no other
+    path (so the health check finds no model server), and memory extraction finds nothing. A test that needs other
+    answers sets its own."""
+
+    def answer(request):
+        if request.url.path == "/api/generate":
+            return httpx.Response(200, json={"response": STAND_IN_ANSWER})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(sys.modules["app"].slm, "client", httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+
+    async def nothing_to_remember(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(memory, "extract_memories", nothing_to_remember)
+
+
+@pytest.fixture(autouse=True)
+def fresh_history(monkeypatch):
+    """Each test starts with no requests in the history or the telemetry, which the server keeps in memory."""
+    monkeypatch.setattr(sys.modules["app"], "request_history", [])
+    monkeypatch.setattr(sys.modules["app"], "telemetry_data", [])
 
 
 @pytest.fixture(autouse=True)
