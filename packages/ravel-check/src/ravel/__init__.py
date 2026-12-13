@@ -14,6 +14,7 @@ The same text and policy always give the same verdict.
 from __future__ import annotations
 
 import time
+from bisect import bisect_left
 from dataclasses import dataclass, field, fields
 from typing import Literal
 
@@ -132,13 +133,14 @@ def check(text: str, direction: Literal["input", "output"] = "input", *, policy:
         else:
             looked_for = [(sanitizer.TEMPLATE_MARKERS, "template_marker", "injection", True)]
         for patterns, code, category, blocks in looked_for:
-            found: list[tuple[int, int, str]] = []
+            found: list[tuple[int, int, str]] = []  # by position; none overlaps another
             for view in cleaned.views:  # what the patterns and the classifier read, never handed back
                 for start, end, matched in sanitizer.find_injections(view.text, patterns):
                     first, last = span(view, start, end)
-                    if not any(first < e and s < last for s, e, _ in found):  # the same match, found in another view
-                        found.append((first, last, matched))
-            for first, last, matched in sorted(found):
+                    at = bisect_left(found, (last,))  # after every match that starts before this one ends
+                    if not (at and found[at - 1][1] > first):  # else the same match, found in another view
+                        found.insert(at, (first, last, matched))
+            for first, last, matched in found:
                 findings.append(Finding("sanitizer", code, category, f"matched {matched!r}", (first, last), blocks=blocks))
 
     if p.blocklist:
