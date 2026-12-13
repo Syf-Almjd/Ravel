@@ -301,13 +301,13 @@ app.include_router(admin_router)
 
 
 class QueryRequest(BaseModel):
-    query: str
+    query: str = Field(max_length=config.MAX_PROMPT_CHARS)
     bypass_guard: bool = False  # For benchmarking: skip safety layers
     model_name: str | None = None
 
 
 class ChatRequest(BaseModel):
-    prompt: str
+    prompt: str = Field(max_length=config.MAX_PROMPT_CHARS)
     conversation_id: str | None = None
     template_id: str | None = None
     enable_guard: bool = True
