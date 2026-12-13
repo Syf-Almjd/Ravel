@@ -4,7 +4,7 @@
     <div class="card header-banner margin-bottom-md glassmorphism">
       <div class="banner-content">
         <h2 class="gradient-text">Workspace Settings Center</h2>
-        <p>Configure model server endpoints, manage API keys, invite security teammates, and hot-reload active security policy engines.</p>
+        <p>Choose the model you talk to, check the connection to the model server, and, as an admin, set the security policy.</p>
       </div>
     </div>
 
@@ -12,12 +12,6 @@
     <div class="tabs-header" v-reveal="60">
       <button :class="['tab-btn', { active: activeTab === 'system' }]" @click="activeTab = 'system'">
         <svg class="svg-icon" viewBox="0 0 24 24" style="margin-right: 6px;"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg> System & Models
-      </button>
-      <button :class="['tab-btn', { active: activeTab === 'keys' }]" @click="activeTab = 'keys'">
-        <svg class="svg-icon" viewBox="0 0 24 24" style="margin-right: 6px;"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg> API Keys
-      </button>
-      <button :class="['tab-btn', { active: activeTab === 'team' }]" @click="activeTab = 'team'">
-        <svg class="svg-icon" viewBox="0 0 24 24" style="margin-right: 6px;"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg> Team Members
       </button>
       <button v-if="isAdmin" :class="['tab-btn', { active: activeTab === 'policies' }]" @click="activeTab = 'policies'">
         <svg class="svg-icon" viewBox="0 0 24 24" style="margin-right: 6px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg> Pipeline Policies
@@ -64,109 +58,7 @@
       </div>
     </div>
 
-    <!-- 2. API KEYS -->
-    <div v-if="activeTab === 'keys'" class="tab-content card framer-appear">
-      <div class="card-header">
-        <div>
-          <h3 class="card-title">Workspace API Credentials</h3>
-          <p class="card-subtitle">Generate API keys to secure background agent tasks and scripts via the Ravel gateway</p>
-        </div>
-      </div>
-
-      <form @submit.prevent="handleCreateKey" class="invite-form margin-top-sm">
-        <div class="form-group flex-2">
-          <label class="form-label" for="keyName">API Key Label</label>
-          <input v-model="newKeyName" type="text" id="keyName" class="form-control" placeholder="e.g. Production Workflow Shield" required />
-        </div>
-        <button type="submit" class="btn btn-primary align-self-end">Generate Token</button>
-      </form>
-
-      <!-- Newly created key display banner -->
-      <div v-if="newlyCreatedKey" class="alert alert-warning margin-top-sm">
-        <strong>Copy your new secret key now!</strong> It won't be shown again for security:
-        <div class="copy-key-box margin-top-sm">
-          <code class="mono">{{ newlyCreatedKey.key }}</code>
-          <button class="btn btn-secondary btn-sm" @click="copyToClipboard(newlyCreatedKey.key)">Copy</button>
-        </div>
-      </div>
-
-      <div class="table-container margin-top-md">
-        <div v-if="apiKeys.length === 0" class="table-empty">
-          <p>No API credentials generated yet.</p>
-        </div>
-        <table v-else class="table">
-          <thead>
-            <tr>
-              <th>Label Name</th>
-              <th>Secret Prefix</th>
-              <th>Created At</th>
-              <th class="text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="key in apiKeys" :key="key.id">
-              <td class="font-semibold">{{ key.name }}</td>
-              <td class="mono">{{ key.key.substring(0, 10) }}••••••••</td>
-              <td class="text-muted text-small">{{ formatDate(key.createdAt) }}</td>
-              <td class="text-right">
-                <button class="btn btn-danger btn-sm" @click="handleRevokeKey(key.id)">Revoke</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- 3. TEAM MEMBERS -->
-    <div v-if="activeTab === 'team'" class="tab-content card framer-appear">
-      <div class="card-header">
-        <div>
-          <h3 class="card-title">Workspace Team Members</h3>
-          <p class="card-subtitle">Invite analysts or administrators to inspect security audit dashboards</p>
-        </div>
-      </div>
-
-      <form @submit.prevent="handleInviteMember" class="invite-form margin-top-sm">
-        <div class="form-group flex-2">
-          <label class="form-label" for="inviteEmail">E-mail Address</label>
-          <input v-model="inviteForm.email" type="email" id="inviteEmail" class="form-control" placeholder="teammate@company.com" required />
-        </div>
-        <div class="form-group flex-1">
-          <label class="form-label" for="inviteRole">Role Privilege</label>
-          <select v-model="inviteForm.role" id="inviteRole" class="form-control select-dropdown">
-            <option value="Administrator">Administrator (Read & Write)</option>
-            <option value="Analyst (Viewer)">Security Analyst (Read Only)</option>
-          </select>
-        </div>
-        <button type="submit" class="btn btn-primary align-self-end">Send Invite</button>
-      </form>
-
-      <div class="table-container margin-top-md">
-        <table class="table">
-          <thead>
-            <tr>
-              <th>Teammate Account</th>
-              <th>Role Privilege</th>
-              <th>Status</th>
-              <th class="text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="m in teamMembers" :key="m.id">
-              <td class="font-semibold">{{ m.email }}</td>
-              <td class="mono font-semibold text-muted">{{ m.role }}</td>
-              <td><span :class="['badge', m.status === 'ACTIVE' ? 'badge-success' : 'badge-warning']">{{ m.status }}</span></td>
-              <td class="text-right">
-                <button v-if="m.role !== 'Owner'" class="btn btn-danger btn-sm" @click="handleRemoveMember(m.id)">Remove</button>
-                <span v-else class="text-muted text-small font-semibold">Protected</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
-
-    <!-- 4. SYSTEM POLICIES (YAML EDITOR) -->
+    <!-- 2. SYSTEM POLICIES (YAML EDITOR) -->
     <div v-if="isAdmin && activeTab === 'policies'" class="tab-content card framer-appear">
       <div class="card-header">
         <div>
@@ -194,7 +86,7 @@ import { ref, reactive, onMounted } from 'vue'
 
 const config = useRuntimeConfig()
 const { authHeaders, isAdmin } = useAuth()
-const { settings, updateSettings, models, fetchModels, checkModelServer, chosenModel, apiKeys, fetchApiKeys, createApiKey, revokeApiKey, showAlert, showConfirm } = useStore()
+const { updateSettings, models, fetchModels, checkModelServer, chosenModel, showAlert } = useStore()
 
 const activeTab = ref('system')
 
@@ -206,22 +98,7 @@ const isTestingOllama = ref(false)
 const ollamaStatusMsg = ref('')
 const ollamaStatusSuccess = ref(false)
 
-// 2. API Keys States
-const newKeyName = ref('')
-const newlyCreatedKey = ref(null)
-
-// 3. Team States
-const teamMembers = useState('workspace_team', () => [
-  { id: '1', email: 'saif@ravel.ai', role: 'Owner', status: 'ACTIVE' },
-  { id: '2', email: 'secops@ravel.ai', role: 'Administrator', status: 'ACTIVE' },
-  { id: '3', email: 'analyst@ravel.ai', role: 'Analyst (Viewer)', status: 'ACTIVE' }
-])
-const inviteForm = reactive({
-  email: '',
-  role: 'Analyst (Viewer)'
-})
-
-// 4. Policy States
+// 2. Policy States
 const policyYaml = ref('')
 const isSavingPolicy = ref(false)
 const policySaveMsg = ref('')
@@ -232,12 +109,9 @@ onMounted(async () => {
   await fetchModels()
   systemForm.selectedModel = chosenModel() || models.value.default
   
-  // Load local API keys
-  await fetchApiKeys()
-
-  // Provider keys are not kept in the browser: remove any that an earlier version stored
+  // Provider keys and API keys are not kept in the browser: remove any that an earlier version stored
   if (import.meta.client) {
-    for (const name of ['ravel_key_openai', 'ravel_key_anthropic', 'ravel_key_gemini']) localStorage.removeItem(name)
+    for (const name of ['ravel_key_openai', 'ravel_key_anthropic', 'ravel_key_gemini', 'ravel_api_keys']) localStorage.removeItem(name)
   }
 
   // Load the policy, which only an admin can read or change
@@ -265,46 +139,6 @@ const testOllamaConnection = async () => {
     ollamaStatusMsg.value = `⚠️ Connection check failed: ${err.message}`
   } finally {
     isTestingOllama.value = false
-  }
-}
-
-const handleCreateKey = () => {
-  newlyCreatedKey.value = createApiKey(newKeyName.value)
-  newKeyName.value = ''
-}
-
-const handleRevokeKey = async (id) => {
-  if (await showConfirm('Revoke this API Key? Scripts using this token will fail immediately.')) {
-    revokeApiKey(id)
-  }
-}
-
-const copyToClipboard = async (text) => {
-  navigator.clipboard.writeText(text)
-  await showAlert('API Key copied to clipboard!', 'Clipboard')
-}
-
-const handleInviteMember = async () => {
-  if (teamMembers.value.some(m => m.email.toLowerCase() === inviteForm.email.toLowerCase())) {
-    await showAlert('This user is already a member of this workspace.', 'Invite Error')
-    return
-  }
-  
-  teamMembers.value.push({
-    id: 'user_' + Math.random().toString(36).substring(2, 9),
-    email: inviteForm.email,
-    role: inviteForm.role,
-    status: 'PENDING'
-  })
-  
-  inviteForm.email = ''
-  await showAlert('Teammate invitation link sent!', 'Invite Success')
-}
-
-const handleRemoveMember = async (id) => {
-  const member = teamMembers.value.find(m => m.id === id)
-  if (member && await showConfirm(`Revoke console access privileges for ${member.email}?`)) {
-    teamMembers.value = teamMembers.value.filter(m => m.id !== id)
   }
 }
 
@@ -343,10 +177,6 @@ const savePolicy = async () => {
   }
 }
 
-const formatDate = (dateStr) => {
-  if (!dateStr) return ''
-  return new Date(dateStr).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
-}
 </script>
 
 <style scoped>
@@ -370,40 +200,6 @@ const formatDate = (dateStr) => {
   display: flex;
   gap: 12px;
   margin-top: 24px;
-}
-
-.invite-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  align-items: flex-end;
-  background-color: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  padding: 16px 20px;
-  border-radius: var(--radius);
-}
-
-.flex-1 {
-  flex: 1;
-}
-
-.flex-2 {
-  flex: 2;
-}
-
-.align-self-end {
-  align-self: flex-end;
-  height: 38px;
-}
-
-.copy-key-box {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background-color: var(--bg-primary);
-  border: 1px solid var(--border-color);
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
 }
 
 .alert {
