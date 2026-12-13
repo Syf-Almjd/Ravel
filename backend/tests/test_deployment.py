@@ -105,3 +105,81 @@ def test_an_optional_setting_reaches_the_app_only_when_it_is_set(name):
     """Named without a value, compose passes the variable when it is set and leaves it out when it is not,
     so an unset value never reaches the server as an empty string."""
     assert name in compose()["ravel"]["environment"]
+
+
+def test_the_platform_the_security_policy_and_the_server_name_the_same_version():
+    import tomllib
+
+    with open(os.path.join(ROOT, "pyproject.toml"), "rb") as f:
+        project = tomllib.load(f)["project"]
+    version = sys.modules["app"].app.version
+    assert (project["name"], project["version"]) == ("ravel-platform", version)
+    with open(os.path.join(ROOT, "SECURITY.md")) as f:
+        supported = f.read()
+    major = version.split(".")[0]
+    assert f"(`ravel-platform`) | {major}.x | :white_check_mark: |" in supported
+    assert f"| Ravel platform | < {major}.0 | :x: |" in supported
+    import ravel
+
+    engine = ".".join(ravel.__version__.split(".")[:2])
+    assert f"installed from GitHub) | {engine}.x | :white_check_mark: |" in supported
+    assert f"| `ravel-security` | < {engine} | :x: |" in supported
+    assert "security@" not in supported
+    assert "https://github.com/Syf-Almjd/Ravel/security/advisories/new" in supported
+
+
+def test_every_backend_requirement_has_an_upper_bound_and_none_is_unused():
+    with open(os.path.join(ROOT, "backend", "requirements.txt")) as f:
+        lines = [line.split("#")[0].strip() for line in f]
+    requirements = [line for line in lines if line]
+    assert requirements and all(",<" in line for line in requirements), requirements
+    assert not [line for line in requirements if line.startswith("langchain")]
+
+
+def test_every_action_ci_uses_is_pinned_by_commit_and_dependabot_updates_them():
+    import re
+
+    workflows = os.path.join(ROOT, ".github", "workflows")
+    uses = [
+        line.split("uses:")[1].split("#")[0].strip()
+        for name in os.listdir(workflows)
+        for line in open(os.path.join(workflows, name))
+        if "uses:" in line
+    ]
+    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", use) for use in uses), uses
+    with open(os.path.join(ROOT, ".github", "dependabot.yml")) as f:
+        ecosystems = {update["package-ecosystem"] for update in yaml.safe_load(f)["updates"]}
+    assert {"pip", "npm", "github-actions", "docker"} <= ecosystems
+
+
+def test_ci_audits_the_backend_and_each_skipped_advisory_names_its_package_and_reason():
+    with open(os.path.join(ROOT, ".pip-audit-ignore")) as f:
+        entries = [line.split(None, 2) for line in f if line.strip() and not line.startswith("#")]
+    assert entries and all(len(entry) == 3 and entry[0].startswith(("PYSEC-", "GHSA-", "CVE-")) for entry in entries)
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+        steps = [step.get("run", "") for job in yaml.safe_load(f)["jobs"].values() for step in job["steps"]]
+    assert any("pip-audit -r backend/requirements.txt" in run and ".pip-audit-ignore" in run for run in steps)
+
+
+def test_the_image_takes_none_of_the_files_the_server_writes():
+    with open(os.path.join(ROOT, ".dockerignore")) as f:
+        ignored = f.read().split()
+    for name in (".secret_key", "security_policy.yaml", "*.db", "chroma_db"):
+        assert f"backend/data/{name}" in ignored, name
+
+
+def test_ci_jobs_can_only_read_the_repository():
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+        workflow = yaml.safe_load(f)
+    assert workflow["permissions"] == {"contents": "read"}
+    assert all("permissions" not in job for job in workflow["jobs"].values())
+
+
+def test_dependabot_proposes_no_update_that_the_guard_model_files_cannot_load():
+    with open(os.path.join(ROOT, ".github", "dependabot.yml")) as f:
+        pip = [update for update in yaml.safe_load(f)["updates"] if update["package-ecosystem"] == "pip"]
+    assert {update["directory"] for update in pip} == {"/backend", "/packages/ravel-check"}
+    for update in pip:
+        ignored = {rule["dependency-name"]: rule.get("update-types") for rule in update["ignore"]}
+        assert ignored["scikit-learn"] is None
+        assert ignored["numpy"] == ignored["joblib"] == ["version-update:semver-major"]

@@ -1,0 +1,38 @@
+# Weekly update pull requests for every dependency the repository pins or bounds
+version: 2
+updates:
+  # The guard's model files are pickles that the package loads only under the scikit-learn release they were written
+  # with, so a scikit-learn update comes with retraining (packages/ravel-check/training), not from Dependabot; nor do
+  # new major releases of numpy and joblib, which read those pickles
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: scikit-learn
+      - dependency-name: numpy
+        update-types: ["version-update:semver-major"]
+      - dependency-name: joblib
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: pip
+    directory: /packages/ravel-check
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: scikit-learn
+      - dependency-name: numpy
+        update-types: ["version-update:semver-major"]
+      - dependency-name: joblib
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly

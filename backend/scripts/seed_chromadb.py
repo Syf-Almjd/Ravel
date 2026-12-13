@@ -158,7 +158,7 @@ def seed():
     """Populate ChromaDB with fact-cards."""
     import chromadb
 
-    persist_dir = os.path.join(BACKEND_DIR, config.CHROMA_PERSIST_DIR)
+    persist_dir = config.CHROMA_PERSIST_DIR
     os.makedirs(persist_dir, exist_ok=True)
 
     client = chromadb.PersistentClient(path=persist_dir)

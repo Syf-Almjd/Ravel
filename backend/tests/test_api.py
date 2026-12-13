@@ -2,6 +2,10 @@
 Integration tests for the query, health and admin API routes.
 """
 
+import sys
+
+from conftest import STAND_IN_ANSWER
+
 
 def test_health_check_endpoint(client):
     resp = client.get("/api/health")
@@ -10,6 +14,7 @@ def test_health_check_endpoint(client):
     assert data["status"] == "healthy"
     assert "ollama_connected" in data
     assert "model" not in data  # named only to a logged-in caller
+    assert data["version"] == sys.modules["app"].app.version
 
 
 def test_query_safe(client, regular_user):
@@ -18,6 +23,7 @@ def test_query_safe(client, regular_user):
     assert resp.status_code == 200
     data = resp.json()
     assert data["blocked"] is False
+    assert data["response"] == STAND_IN_ANSWER
     assert "ris_score" in data
     assert "pipeline_trace" in data
 
