@@ -103,7 +103,7 @@ For operators:
 - Database work and password hashing run in worker threads, never on the server's event loop, so the server keeps answering under load and stops promptly on SIGTERM. The login limits and the account limits hold for requests handled at the same time.
 - At most 100 requests use the database at once, and at most 20 wait on the model; another is answered 503 with `Retry-After: 5`. A request that waits on the model holds no database connection meanwhile, so the others keep being answered while the model is busy.
 - A chunked request body has 10 seconds to arrive, or the request is answered 408; at most 20 are read at once, and a request with another is answered 503. No route runs for a body that never ends.
-- The image runs uvicorn with `--limit-concurrency 500 --timeout-keep-alive 5`, and so does `python app.py`; use the same when you run uvicorn yourself.
+- The image runs uvicorn with `--http server_protocol:Protocol --timeout-keep-alive 5`, and so does `python app.py`; use the same when you run uvicorn yourself. A connection that has not sent a request's headers within 10 seconds is closed, and one idle after an answer within 5. There is no limit on connections (`--limit-concurrency`): it counts idle connections, so they could keep every request out; the server's own limits bound the work instead.
 - Requests made at the same moment that would add the same row (one email registered twice, one new conversation, a setting saved for the first time) are answered as if they came one after another, never 500.
 - A memory's importance is a number from 0 to 1 everywhere: the API answers 422 to any other, including NaN, Infinity, true and false. A 422 response lists what was wrong but does not repeat the value sent.
 - The per-address login limits count an IPv6 client by its /64 network.
@@ -138,7 +138,7 @@ python backend/scripts/generate_templates.py
 
 # Launch FastAPI server (set RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD first to have an admin account)
 cd backend
-uvicorn app:app --reload --port 8000 --limit-concurrency 500 --timeout-keep-alive 5
+uvicorn app:app --reload --port 8000 --http server_protocol:Protocol --timeout-keep-alive 5
 ```
 
 #### 3. Frontend Setup
