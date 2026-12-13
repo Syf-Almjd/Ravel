@@ -30,12 +30,14 @@ test('a chat shows no time to first token, which the server does not measure', (
   assert.equal(source('pages/docs.vue').includes('ttft'), false)
 })
 
-test('the docs page installs packages that exist, with their real API', () => {
+test('the docs page names ravel-security with its real API, and installs it from GitHub until its first release', () => {
   const docs = source('pages/docs.vue')
   for (const made of ['ravel-security-sdk', '@ravel/sdk', 'RavelClient(endpoint=']) assert.equal(docs.includes(made), false, made)
-  assert.match(docs, /pip install ravel-security<\/pre>/)
   assert.match(docs, /from ravel import check/)
-  assert.match(docs, /npm install ravel-security<\/pre>/)
+  assert.match(docs, /until the first release is on PyPI/i)
+  assert.match(docs, /pip install "git\+https:\/\/github\.com\/Syf-Almjd\/Ravel\.git#subdirectory=packages\/ravel-check"/)
+  assert.match(docs, /until the first release is on npm/i)
+  assert.match(docs, /https:\/\/github\.com\/Syf-Almjd\/Ravel\/blob\/main\/docs\/for-agents\.md/)
 })
 
 test('a chat shows no per-token values, which the server does not measure', () => {

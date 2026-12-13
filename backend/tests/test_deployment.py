@@ -122,7 +122,7 @@ def test_the_platform_the_security_policy_and_the_server_name_the_same_version()
     import ravel
 
     engine = ".".join(ravel.__version__.split(".")[:2])
-    assert f"(`packages/ravel-check`) | {engine}.x | :white_check_mark: |" in supported
+    assert f"installed from GitHub) | {engine}.x | :white_check_mark: |" in supported
     assert "security@" not in supported
     assert "https://github.com/Syf-Almjd/Ravel/security/advisories/new" in supported
 

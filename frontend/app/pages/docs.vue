@@ -108,6 +108,8 @@ curl -X POST http://localhost:8000/api/chat \
 
           <h5 class="margin-top-md">Installation</h5>
           <pre class="code-box-display select-text">pip install ravel-security</pre>
+          <p class="text-muted margin-top-sm">Until the first release is on PyPI, install it from GitHub:</p>
+          <pre class="code-box-display select-text">pip install "git+https://github.com/Syf-Almjd/Ravel.git#subdirectory=packages/ravel-check"</pre>
 
           <h5 class="margin-top-md">Usage Example</h5>
           <pre class="code-box-display select-text">from ravel import check
@@ -128,6 +130,7 @@ reply_verdict = check(model_reply, direction="output")</pre>
 
           <h5 class="margin-top-md">Installation</h5>
           <pre class="code-box-display select-text">npm install ravel-security</pre>
+          <p class="text-muted margin-top-sm">Until the first release is on npm, build the client and its server from GitHub as <a href="https://github.com/Syf-Almjd/Ravel/blob/main/docs/for-agents.md" target="_blank" rel="noopener">docs/for-agents.md</a> describes.</p>
 
           <h5 class="margin-top-md">Usage Example</h5>
           <pre class="code-box-display select-text">import { RavelClient, failClosed } from 'ravel-security';
