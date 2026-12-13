@@ -1,6 +1,7 @@
 """Tests for release_checks.py, run in CI by the release-checks job. The assets check guards a step that runs only on
 a release tag, so it is tested here, on every pull request."""
 
+import re
 import subprocess
 
 import pytest
@@ -72,6 +73,29 @@ def test_the_release_builds_and_runs_the_image_with_the_steps_every_pull_request
     assert release["steps"] == pull_request["steps"]
     assert release["needs"] == "verify" and release["permissions"] == {"contents": "read"}
 
+
+def tarballs_published(text: str) -> list[str]:
+    """The file each `npm publish` in a workflow names (its first argument that ends in .tgz)."""
+    return [m.group(1) for m in re.finditer(r'npm publish[^\n]*?"?([^\s"]+\.tgz)"?', text)]
+
+
+def test_npm_publish_names_its_file_as_a_path_npm_cannot_read_as_a_github_repository():
+    # npm reads "dir/name.tgz" as the GitHub repository dir/name.tgz and tries to clone it; "./dir/name.tgz" or a
+    # bare "name.tgz" is a file
+    workflows = release_checks.ROOT / ".github" / "workflows"
+    found = [f for w in sorted(workflows.glob("*.yml")) for f in tarballs_published(w.read_text())]
+    assert found, "no npm publish found in the workflows"
+    for name in found:
+        assert name.startswith("./") or "/" not in name, name
+
+
+def test_the_publish_path_check_refuses_the_form_npm_reads_as_a_repository():
+    assert tarballs_published('run: npm publish "npm/ravel-security-$VERSION.tgz" --provenance') == [
+        "npm/ravel-security-$VERSION.tgz"]
+    assert tarballs_published('run: npm publish "./npm/ravel-security-$VERSION.tgz"') == [
+        "./npm/ravel-security-$VERSION.tgz"]
+    assert tarballs_published('npm publish --dry-run "ravel-security-1.tgz" --access public') == [
+        "ravel-security-1.tgz"]
 
 def pypi_check() -> str:
     """docs/for-agents.md step 2's PyPI check, as the doc writes it."""
