@@ -153,6 +153,16 @@ def init_policy():
                 values = {key: value for key, value in (values or {}).items() if f"{section}.{key}" not in unknown}
                 if values:
                     kept[section] = values
-        with open(POLICY_FILE_PATH, "w") as f:
-            f.write(yaml.safe_dump(kept, sort_keys=False))
+        try:
+            with open(POLICY_FILE_PATH, "w") as f:
+                f.write(yaml.safe_dump(kept, sort_keys=False))
+        except OSError as e:
+            # A read-only file or mount: the settings that are applied stay applied, and the server starts
+            log.warning(
+                "Ravel does not apply these settings in %s, and could not remove them (%s): %s. The other settings "
+                "are applied. Remove these from the file by hand, or make it writable so that the server removes "
+                "them at its next start.",
+                POLICY_FILE_PATH, e.strerror or e, ", ".join(unknown),
+            )
+            return
         log.warning("Removed from the security policy, as Ravel does not apply them: %s", ", ".join(unknown))
