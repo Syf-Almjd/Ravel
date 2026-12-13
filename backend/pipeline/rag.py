@@ -20,6 +20,7 @@ for small language models (SLMs) that have limited context windows.
 """
 
 import json
+import logging
 
 import config
 from pipeline import PipelineContext
@@ -52,7 +53,7 @@ def _get_collection():
         return _collection
     except Exception as e:
         # ChromaDB not available — log warning and safely skip RAG
-        print(f"  [RAG] ChromaDB initialization skipped: {e}")
+        logging.getLogger("ravel").warning("ChromaDB is not available, so no fact cards are added: %s", e)
         return None
 
 

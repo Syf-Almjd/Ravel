@@ -83,6 +83,14 @@ from telemetry.metrics import (
     reset_stats,
 )
 
+# The server's own messages go to the "ravel" logger, shown from INFO up on standard error
+log = logging.getLogger("ravel")
+if not log.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.INFO)
+
 # ─── Pipeline Assembly ───────────────────────────────────────
 
 pipeline = Pipeline()
@@ -130,9 +138,9 @@ def prepare_database():
                     )
                     db.add(new_tpl)
             db.commit()
-            print("  Built-in templates seeded successfully.")
-    except Exception as e:
-        print("  Error seeding templates:", e)
+            log.info("Built-in templates seeded.")
+    except Exception:
+        log.exception("The built-in templates could not be seeded")
     finally:
         db.close()
 
@@ -141,9 +149,9 @@ def prepare_database():
     try:
         admin_email, admin_password = os.environ.get("RAVEL_ADMIN_EMAIL"), os.environ.get("RAVEL_ADMIN_PASSWORD")
         if auth.ensure_admin(db, admin_email, admin_password):
-            print("  Admin account created from RAVEL_ADMIN_EMAIL.")
+            log.info("Admin account created from RAVEL_ADMIN_EMAIL.")
         elif not admin_email and not admin_password:
-            logging.getLogger("ravel").warning(
+            log.warning(
                 "RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD are not set, so no admin account is made at startup."
             )
     finally:
@@ -153,21 +161,16 @@ def prepare_database():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup/shutdown lifecycle."""
-    print("╔══════════════════════════════════════════╗")
-    print("║            Ravel v2.0 Starting           ║")
-    print("╚══════════════════════════════════════════╝")
+    log.info("Ravel %s starting", app.version)
 
     # The database work and the admin's password hash are done in a worker thread, like a request's
     await run_in_threadpool(prepare_database)
 
     policy_engine.init_policy()
-    print(f"  SLM Backend:  {config.OLLAMA_BASE_URL}")
-    print(f"  Model:        {config.MODEL_NAME}")
-    print(f"  Dashboard:    http://localhost:{config.PORT}")
-    print()
+    log.info("Model server: %s", config.OLLAMA_BASE_URL)
     yield
     await slm.close()
-    print("Ravel shut down.")
+    log.info("Ravel shut down.")
 
 
 # ─── FastAPI App ─────────────────────────────────────────────
@@ -514,9 +517,9 @@ async def run_memory_extraction_task(
             await run_in_threadpool(
                 database.in_session, save_memories_from_chat, user_id, extracted, template_id, conversation_id
             )
-            print(f"  [Memory] Extracted and saved {len(extracted)} memories for user {user_id}")
-    except Exception as e:
-        print(f"  [Memory] Background extraction failed: {e}")
+            log.info("Memories taken from a chat: %d", len(extracted))
+    except Exception:
+        log.exception("Memory extraction failed")
 
 
 def save_memories_from_chat(db, user_id: str, extracted: list, template_id: str, conversation_id: str):
@@ -1255,9 +1258,6 @@ async def update_policy(req: PolicySaveRequest, user: database.User = Depends(re
 nuxt_output_path = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "../frontend/.output/public")
 )
-old_frontend_path = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), config.FRONTEND_DIR)
-)
 
 # Custom 404 handler that preserves JSON responses for all /api routes
 @app.exception_handler(RequestValidationError)
@@ -1275,9 +1275,6 @@ async def not_found_exception_handler(request: Request, exc: Exception):
     index_path = os.path.join(nuxt_output_path, "index.html")
     if os.path.exists(index_path):
         return FileResponse(index_path)
-    old_index = os.path.join(old_frontend_path, "index.html")
-    if os.path.exists(old_index):
-        return FileResponse(old_index)
     return JSONResponse(status_code=404, content={"detail": "Page not found"})
 
 # Mount static files folder if it exists
@@ -1313,10 +1310,6 @@ async def serve_nuxt_spa(fallback_path: str):
     index_path = os.path.join(nuxt_output_path, "index.html")
     if os.path.exists(index_path):
         return FileResponse(index_path)
-
-    old_index = os.path.join(old_frontend_path, "index.html")
-    if os.path.exists(old_index):
-        return FileResponse(old_index)
 
     return JSONResponse(
         status_code=404,
