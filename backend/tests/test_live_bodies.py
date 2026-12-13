@@ -13,6 +13,8 @@ import pytest
 from app import BODY_READ_SECONDS
 from live import allow_many_files, live_server, open_connections
 
+import database
+
 CONNECTIONS = 300
 CHUNK = 250_000  # Four of them: just under the 1 MiB body limit
 GROWTH = 200  # The most the server's memory may grow while they are held, in MB (300 bodies would take 300)
@@ -83,7 +85,9 @@ async def unfinished_uploads(base, tokens):
     await asyncio.sleep(1)
     async with httpx.AsyncClient(base_url=base, timeout=10) as client:
         headers = {"Authorization": f"Bearer {tokens[1]}"}
-        others = await asyncio.gather(*(client.get("/api/memories", headers=headers) for _ in range(20)))
+        others = await asyncio.gather(
+            *(client.get("/api/memories", headers=headers) for _ in range(database.MAX_DB_REQUESTS_PER_CALLER))
+        )
 
     async def status(reader):
         line = await asyncio.wait_for(reader.readline(), BODY_READ_SECONDS + 5)
@@ -99,5 +103,5 @@ def test_uploads_whose_body_does_not_arrive_hold_no_database_place_and_are_answe
     allow_many_files(4 * UPLOADS)
     with live_server(tmp_path, accounts=2) as (base, tokens, _):
         others, uploads = asyncio.run(unfinished_uploads(base, tokens))
-    assert others == [200] * 20
+    assert others == [200] * database.MAX_DB_REQUESTS_PER_CALLER
     assert uploads == [408] * UPLOADS

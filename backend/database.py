@@ -8,7 +8,7 @@ import os
 import threading
 from datetime import UTC, datetime
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from sqlalchemy import (
     Boolean,
     Column,
@@ -37,15 +37,17 @@ os.makedirs(DATA_DIR, exist_ok=True)  # Create the data folder if it doesn't exi
 DB_PATH = os.path.join(DATA_DIR, "ravel.db")
 DATABASE_URL = f"sqlite:///{DB_PATH}"  # SQLite connection string (points to a local file)
 
-# At most this many requests hold a database session (get_db) at once; another is answered 503, with Retry-After,
-# until one of them ends. Such a request keeps its connection from its first query until it ends, also while it
+# At most this many requests hold a database session (get_db) at once, and at most MAX_DB_REQUESTS_PER_CALLER of them
+# from one caller; another is answered 503, with Retry-After, until one of them ends. Such a request keeps its connection from its first query until it ends, also while it
 # waits for a worker thread, so the pool keeps a connection for each of them, and one for each of FastAPI's worker
 # threads (anyio's default, 40) for the work done with in_session, which opens and closes its session in one thread:
 # the routes that wait on the model, and the work done after a request. No request then waits for a connection: one
 # that did, holding a thread, could stall the requests that hold the connections and wait for a thread.
 MAX_DB_REQUESTS = 100
+MAX_DB_REQUESTS_PER_CALLER = 10
 WORKER_THREADS = 40
-_db_requests = threading.BoundedSemaphore(MAX_DB_REQUESTS)
+_db_lock = threading.Lock()
+_db_requests: dict[str, int] = {}  # caller -> its requests holding a database session; read and changed holding _db_lock
 
 # The engine is SQLAlchemy's connection to the database
 engine = create_engine(
@@ -273,12 +275,32 @@ def in_session(work, *args):
         db.close()
 
 
-def get_db():
+def caller(request: Request) -> str:
+    """Who a request's database place counts against: the account whose token it carries, once token_claims has
+    checked the token, else the address it comes from."""
+    account = getattr(request.state, "account_id", None)
+    if account is not None:
+        return f"account:{account}"
+    from auth import client_address  # auth imports this module
+
+    return f"address:{client_address(request)}"
+
+
+def get_db(request: Request):
     """FastAPI dependency that provides a database session per request.
     Usage: `db: DBSession = Depends(get_db)` in route handlers.
-    Answers 503, with Retry-After, when MAX_DB_REQUESTS requests already have one."""
-    if not _db_requests.acquire(blocking=False):
-        raise HTTPException(503, "The server is busy. Try again in a few seconds.", headers={"Retry-After": "5"})
+    Answers 503, with Retry-After, when MAX_DB_REQUESTS requests already have one, or MAX_DB_REQUESTS_PER_CALLER from
+    the same caller. The place is given back as the request ends, refused or not."""
+    key = caller(request)
+    with _db_lock:
+        if _db_requests.get(key, 0) >= MAX_DB_REQUESTS_PER_CALLER:
+            raise HTTPException(
+                503, f"You have {MAX_DB_REQUESTS_PER_CALLER} requests in progress. Try again once one is answered.",
+                headers={"Retry-After": "5"},
+            )
+        if sum(_db_requests.values()) >= MAX_DB_REQUESTS:
+            raise HTTPException(503, "The server is busy. Try again in a few seconds.", headers={"Retry-After": "5"})
+        _db_requests[key] = _db_requests.get(key, 0) + 1
     try:
         db = SessionLocal()
         try:
@@ -286,4 +308,7 @@ def get_db():
         finally:
             db.close()   # Always close the session when done (even if error occurs)
     finally:
-        _db_requests.release()
+        with _db_lock:
+            _db_requests[key] -= 1
+            if not _db_requests[key]:
+                del _db_requests[key]
