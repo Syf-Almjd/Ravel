@@ -340,9 +340,7 @@ class BenchmarkRequest(BaseModel):
 
 # ─── API Routes ──────────────────────────────────────────────
 
-def append_to_history(
-    user_id: str, req_prompt: str, res_text: str, metrics: dict, token_stats: list | None = None
-):
+def append_to_history(user_id: str, req_prompt: str, res_text: str, metrics: dict):
     """Helper to keep telemetry and request history logs updated."""
     telemetry_data.append((user_id, metrics))
     request_history.append((user_id, {
@@ -350,7 +348,6 @@ def append_to_history(
         "prompt": req_prompt,
         "response": res_text,
         "metrics": metrics,
-        "token_stats": token_stats or []
     }))
 
     if len(telemetry_data) > 500:
@@ -600,7 +597,7 @@ def start_chat_turn(db, req: ChatRequest, user: database.User) -> tuple[str, str
 
 
 def save_chat_turn(
-    db, req: ChatRequest, user_id: str, res: dict, metrics: dict, token_stats: list, guard_slm_ms: float
+    db, req: ChatRequest, user_id: str, res: dict, metrics: dict, guard_slm_ms: float
 ) -> bool:
     """The database work after the model answered: save the answer and the request log, and the threat if the prompt
     was blocked. Returns whether memories are to be taken from this chat: the deployment and the admin both allow it."""
@@ -613,7 +610,6 @@ def save_chat_turn(
         sender="assistant",
         text=res["response"],
         metrics=json.dumps(metrics),
-        token_stats=json.dumps(token_stats),
         created_at=datetime.now(UTC)
     )
     db.add(new_assistant_msg)
@@ -627,7 +623,6 @@ def save_chat_turn(
         prompt=req.prompt,
         response=res["response"],
         metrics=json.dumps(metrics),
-        token_stats=json.dumps(token_stats),
         created_at=datetime.now(UTC)
     )
     db.add(req_log)
@@ -721,23 +716,11 @@ async def process_chat(
         "blocked": res["blocked"]
     }
 
-    # Generate some mock token stats if dola is enabled to satisfy token bubble UI
-    token_stats = []
-    if req.enable_dola and not res["blocked"] and ctx.slm_response:
-        words = ctx.slm_response.split()[:12]
-        import random
-        for idx, word in enumerate(words):
-            token_stats.append({
-                "token": word,
-                "contrasted_prob": random.uniform(0.7, 0.99) if idx % 4 != 0 else random.uniform(0.1, 0.6),
-                "adjusted_by_dola": idx % 4 == 0
-            })
-
     extract = await run_in_threadpool(
-        database.in_session, save_chat_turn, req, user_id, res, metrics, token_stats, guard_slm_ms
+        database.in_session, save_chat_turn, req, user_id, res, metrics, guard_slm_ms
     )
 
-    append_to_history(user_id, req.prompt, res["response"], metrics, token_stats)
+    append_to_history(user_id, req.prompt, res["response"], metrics)
 
     # Trigger background memory extraction if the deployment and the admin's setting both allow it
     if extract:
@@ -753,7 +736,6 @@ async def process_chat(
     return {
         "response": res["response"],
         "metrics": metrics,
-        "token_stats": token_stats
     }
 
 
@@ -1051,17 +1033,12 @@ def get_conversation_messages(conv_id: str, user = Depends(require_auth), db = D
             met = json.loads(m.metrics) if m.metrics else None
         except Exception:
             met = None
-        try:
-            ts = json.loads(m.token_stats) if m.token_stats else []
-        except Exception:
-            ts = []
 
         result.append({
             "id": m.id,
             "sender": m.sender,
             "text": m.text,
             "metrics": met,
-            "token_stats": ts,
             "timestamp": m.created_at.isoformat() if m.created_at else ""
         })
     return result
