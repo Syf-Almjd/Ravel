@@ -1,6 +1,7 @@
 """
-Chunked bodies that never end, sent on many connections to a server run for real: the server reads a bounded number
-of them at once, so its memory stays bounded, and /api/health keeps answering.
+Bodies that never end, sent on many connections to a server run for real: the server reads a bounded number of
+chunked ones at once, so its memory stays bounded, and /api/health keeps answering; and a body with a declared length
+takes no database place while it is awaited, and is answered 408 once it is late.
 """
 
 import asyncio
@@ -9,6 +10,7 @@ import sys
 
 import httpx
 import pytest
+from app import BODY_READ_SECONDS
 from live import allow_many_files, live_server, open_connections
 
 CONNECTIONS = 300
@@ -64,3 +66,38 @@ def test_unfinished_chunked_bodies_on_many_connections_keep_the_servers_memory_b
     assert health == 200
     assert during - before < GROWTH, f"the server's memory grew from {before:.0f} MB to {during:.0f} MB"
 
+
+UPLOADS = 110  # More than the requests that use the database at once (database.MAX_DB_REQUESTS)
+
+
+async def unfinished_uploads(base, tokens):
+    """UPLOADS memory imports from account 0, each with a declared length and only part of its body. Returns the
+    statuses of account 1's requests made while they wait, and of the uploads once the server has answered them."""
+    head = (
+        f"POST /api/memories/import HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {tokens[0]}\r\n"
+        "Content-Type: multipart/form-data; boundary=b\r\nContent-Length: 1000\r\n\r\n--b\r\n"
+    ).encode()
+    streams = await open_connections(base, UPLOADS)
+    for _, writer in streams:
+        writer.write(head)
+    await asyncio.sleep(1)
+    async with httpx.AsyncClient(base_url=base, timeout=10) as client:
+        headers = {"Authorization": f"Bearer {tokens[1]}"}
+        others = await asyncio.gather(*(client.get("/api/memories", headers=headers) for _ in range(20)))
+
+    async def status(reader):
+        line = await asyncio.wait_for(reader.readline(), BODY_READ_SECONDS + 5)
+        return int(line.split()[1]) if line else None
+
+    uploads = await asyncio.gather(*(status(reader) for reader, _ in streams))
+    for _, writer in streams:
+        writer.close()
+    return [answer.status_code for answer in others], uploads
+
+
+def test_uploads_whose_body_does_not_arrive_hold_no_database_place_and_are_answered_408(tmp_path):
+    allow_many_files(4 * UPLOADS)
+    with live_server(tmp_path, accounts=2) as (base, tokens, _):
+        others, uploads = asyncio.run(unfinished_uploads(base, tokens))
+    assert others == [200] * 20
+    assert uploads == [408] * UPLOADS

@@ -129,6 +129,21 @@ def test_a_body_that_does_not_arrive_in_time_is_answered_408(client, regular_use
     assert client.get("/api/auth/me", headers=headers).status_code == 200
 
 
+def test_a_body_with_a_declared_length_that_does_not_arrive_in_time_is_answered_408_and_runs_no_route(
+    client, regular_user, monkeypatch
+):
+    _, headers = regular_user
+    monkeypatch.setattr(sys.modules["app"], "BODY_READ_SECONDS", 0.2)
+    assert call("/api/auth/logout", {**headers, "Content-Length": "100"}, [b"x" * 10], then="wait") == (408, 1)
+    assert client.get("/api/auth/me", headers=headers).status_code == 200
+
+
+def test_a_route_does_not_run_when_the_client_goes_away_before_the_end_of_its_declared_body(client, regular_user):
+    _, headers = regular_user
+    assert call("/api/auth/logout", {**headers, "Content-Length": "100"}, [b"x" * 10], then="leave") == (None, 1)
+    assert client.get("/api/auth/me", headers=headers).status_code == 200
+
+
 def test_past_the_bodies_read_at_once_a_chunked_body_is_answered_503_and_each_read_gives_its_place_back(
     client, regular_user, monkeypatch
 ):
