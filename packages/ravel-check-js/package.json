@@ -1,0 +1,59 @@
+{
+  "name": "ravel-security",
+  "version": "0.2.0",
+  "description": "TypeScript client for the Ravel check engine: check prompts, retrieved documents and model replies for prompt injection and unsafe content.",
+  "license": "MIT",
+  "author": "Ravel Contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Syf-Almjd/Ravel.git",
+    "directory": "packages/ravel-check-js"
+  },
+  "homepage": "https://github.com/Syf-Almjd/Ravel/blob/main/docs/engine.md",
+  "bugs": "https://github.com/Syf-Almjd/Ravel/issues",
+  "keywords": [
+    "llm",
+    "prompt-injection",
+    "guardrails",
+    "security",
+    "rag",
+    "copilot"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false,
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/cjs/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "npm run build && npm run typecheck && node --test test/client.test.mjs test/docs.test.mjs test/modules.test.cjs",
+    "test:integration": "node --test test/integration.test.mjs",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.43",
+    "typescript": "7.0.2"
+  }
+}

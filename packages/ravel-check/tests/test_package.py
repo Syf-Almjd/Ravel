@@ -7,7 +7,7 @@ import ravel
 
 
 def test_the_version_is_written_once():
-    assert metadata.version("ravel-check") == ravel.__version__ == "0.2.0"
+    assert metadata.version("ravel-security") == ravel.__version__ == "0.2.0"
 
 
 def test_the_package_is_typed_and_ships_its_data():
@@ -18,7 +18,7 @@ def test_the_package_is_typed_and_ships_its_data():
 
 
 def test_the_distribution_carries_the_licence_and_classifiers():
-    meta = metadata.metadata("ravel-check")
+    meta = metadata.metadata("ravel-security")
     assert meta["License-Expression"] == "MIT" and meta.get_all("License-File") == ["LICENSE"]
     assert {"Typing :: Typed", "Topic :: Security", "Programming Language :: Python :: 3.12"} <= set(meta.get_all("Classifier"))
     assert meta["Requires-Python"] == ">=3.11"

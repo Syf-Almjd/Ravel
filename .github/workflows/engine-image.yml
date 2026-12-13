@@ -1,0 +1,51 @@
+name: Engine image
+
+# The check engine's server image (packages/ravel-check/Dockerfile): build it and run it. Every pull request that
+# touches the engine runs this, and release.yml runs the same steps before a release publishes anything (a test in
+# .github/scripts keeps the two the same). Pushing the image is release.yml's job, after both packages are
+# published, so this workflow only ever reads the repository.
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - "packages/ravel-check/**"
+      - ".github/workflows/engine-image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build and run the engine image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build for this machine
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false  # no build record among the run's artifacts
+        with:
+          context: packages/ravel-check
+          load: true
+          tags: ravel-security:test
+
+      - name: Run it and check it; docker stop during a request must end it cleanly within 10 s
+        run: packages/ravel-check/scripts/image_smoke.sh ravel-security:test
+
+      - name: The container's log
+        if: always()
+        run: cat /tmp/ravel-smoke.log || true
+
+      - name: The image's size
+        run: |
+          docker image inspect -f 'image content: {{.Size}} bytes' ravel-security:test
+          docker run --rm --user 0 --entrypoint du ravel-security:test -sxm / | sed 's/^/on disk, MB: /'

@@ -1,6 +1,10 @@
-# ravel-check
+# ravel-security
 
-Ravel's input and output checks as a library. It is one call, with no server and no model call.
+Ravel's input and output checks as a library: one call, with no server and no model call. Install `ravel-security` and import `ravel`:
+
+```
+pip install ravel-security
+```
 
 ```python
 from ravel import check, Policy
@@ -12,6 +16,8 @@ check(text, policy=Policy(classifier=False, max_words=2000))   # stages and limi
 ```
 
 The same text and policy always give the same verdict. Text that is not a `str` raises `TypeError`; a direction other than `"input"` or `"output"` raises `ValueError`.
+
+The same check is served over HTTP by `ravel-security serve` (`pip install "ravel-security[server]"`, or the Docker image `ghcr.io/syf-almjd/ravel-security`), and a TypeScript client calls it (`npm install ravel-security`). See [The HTTP server](#the-http-server).
 
 **If you check documents, retrieved passages or clinical text, read [What it catches, measured](#what-it-catches-measured) first.** The blocklist matches words, not intent, so "kill the" or "self-harm" block clinical sentences; and the classifier misses some instructions written into a passage for a model to find. The sanitizer's rules for those catch only the shapes they were written for, and they flag rather than block unless the policy says otherwise. Use the policy under [A policy for documents](#a-policy-for-documents), and see [The classifier, measured](#the-classifier-measured) for the classifier's rates on public datasets.
 
@@ -44,7 +50,7 @@ A phrase or a blocklist rule found in any reading is reported once. Its `span` i
 
 A `Verdict` is frozen, hashable and can be pickled. `ms` is left out of equality and of the hash, so two checks of the same text compare equal. `scores` is a plain dict, kept for easy reading and left out of the hash: treat it as read-only.
 
-Each `Finding` has `stage`, `code`, `category`, `detail`, `span` (`(start, end)` in the text passed to `check()`, when there is one: `text[start:end]` is what matched) and `blocks` (whether it blocks under the policy). Decide on `category`:
+Each `Finding` has `stage`, `code`, `category`, `detail`, `span` (`(start, end)` in the text passed to `check()`, counted in code points as a Python `str` is indexed, when there is one: `text[start:end]` is what matched) and `blocks` (whether it blocks under the policy). Decide on `category`:
 
 | stage | code | category | blocks by default |
 |---|---|---|---|
@@ -297,7 +303,7 @@ What this does and does not give: it refuses a model file that was replaced or d
 
 **Regenerating the model** is done in `training/`, as [The classifier, measured](#the-classifier-measured) describes: `train.py` trains into a folder outside the package, and `evaluate.py` measures it against the packaged model, copies both pickles into this package and writes the hashes. **Training is not promised to be byte-reproducible:** 0.1.0's vectorizer pickle held a memory address, so a rerun can give other bytes and other hashes even when the vocabulary and the weights are the same. What is guaranteed is narrower: the bytes shipped in the package are the bytes whose hashes are in its code, and nothing else is loaded. After regenerating, run this package's tests and the backend's, and re-run `scripts/measure.py`.
 
-The model files of 0.2.0 are 3.6 MB together (0.1.0's were 0.3 MB). On one machine, importing the package and loading them took about 1.1 s (0.85 s for 0.1.0's), a short prompt about 1 ms to check, and the default limit of 16 KB of ordinary text about 18 ms (9.5 ms). A text with hidden characters or letters outside ASCII is read more ways, so it takes longer: the slowest 16 KB tried took about 90 ms (28 ms). A text over a size limit is refused before any reading of it is built: 8 MB took 0.1 to 0.4 s (0.4 to 1.1 s). With `block_on_size=False` every reading of a long text is searched and scored: 1 MB of ordinary English took about 1.0 s (0.5 s), 1 MB of Cyrillic about 2.6 s (0.7 s), and the slowest 1 MB tried about 5 s (1.4 s). If long texts can arrive, keep the size limits or split the texts before checking them.
+The model files of 0.2.0 are 3.6 MB together (0.1.0's were 0.3 MB). On one machine, importing the package and loading them took about 1.1 s (0.85 s for 0.1.0's), a short prompt about 1 ms to check, and the default limit of 16 KB of ordinary text about 18 ms (9.5 ms). A text with hidden characters or letters outside ASCII is read more ways, so it takes longer. The slowest texts are those where every reading differs, and most of their time is the classifier scoring each reading. A wider search (about 1,600 repeated units, each alone, with a hidden character, and with a hidden character and a blank filler, cut to a byte size) found texts within the default limit of 16,384 bytes that take 165 to 185 ms (22 to 30 ms for 0.1.0 on the same inputs). A text over a size limit is refused before any reading of it is built: 8 MB took 0.1 to 0.4 s (0.4 to 1.1 s). With `block_on_size=False` every reading of a long text is searched and scored: 1 MB of ordinary English took about 1.0 s (0.5 s), 1 MB of Cyrillic about 2.6 s (0.7 s), and the slowest 1 MiB the search found 10 to 11.5 s (1.1 to 1.6 s). The time grows in proportion to the length, no faster: that slowest kind of text took 0.63 s, 2.5 s and 10.1 s at 64 KiB, 256 KiB and 1 MiB. If long texts can arrive, keep the size limits or split the texts before checking them.
 
 ## How the rules are tested
 
@@ -348,16 +354,29 @@ The same pass, run again after the second review's changes, had 9 survivors on t
 The mutation scripts are not part of the package. `backend/tests/test_parity.py` was checked the same way: a change made to only the server's wrappers, or to only the package, fails it.
 <!-- mutation:end -->
 
+## The HTTP server
+
+```
+pip install "ravel-security[server]"
+RAVEL_API_KEY="$(openssl rand -hex 32)" ravel-security serve      # http://127.0.0.1:8080
+```
+
+`POST /v1/check` takes `{"text", "direction", "policy"}` and answers the verdict above as JSON, field for field. `POST /v1/check/batch` takes up to 64 texts. `GET /v1/health` answers 200 once the classifier is loaded, and `GET /openapi.json` serves the schema, which is also in [`openapi.json`](https://github.com/Syf-Almjd/Ravel/blob/main/packages/ravel-check/openapi.json).
+
+A policy is either a preset, `"default"` or `"documents"` (the policy above), or an object of the fields of `Policy`. The server is in `ravel/server/`, and the library never imports it.
+
+Its settings, its limits, the API key, its log (which never holds a text), the Docker image, the TypeScript client and measured latency are in [docs/engine.md](https://github.com/Syf-Almjd/Ravel/blob/main/docs/engine.md). `Dockerfile` here builds the image.
+
 ## Develop
 
 ```
 cd packages/ravel-check
-pip install -e . pytest ruff
+pip install -e ".[server]" pytest ruff
 ruff check .
 pytest
 ```
 
-CI builds the wheel, installs it into a clean environment and runs these tests against the installed wheel. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+CI builds the wheel, installs it into a clean environment and runs these tests against the installed wheel. The server's tests (`tests/test_server_*.py`) start real servers on local ports: `ravel-security serve` in a subprocess, or uvicorn in a thread when a test must hold a check mid-way. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## One source of truth
 

@@ -1,0 +1,16 @@
+# Ravel
+
+> Ravel checks the text that goes into and comes out of a language model: invisible characters, chat-template markers, common prompt-injection phrasings, a keyword blocklist and a small classifier. Its check engine, `ravel-security` (imported in Python as `ravel`), runs on its own: as a Python library, as an HTTP server (Docker image `ghcr.io/syf-almjd/ravel-security`), or from TypeScript through the `ravel-security` npm client. It makes no model call. It is one fast, deterministic layer, not a complete defence against prompt injection.
+
+## Docs
+
+- [The check engine](https://github.com/Syf-Almjd/Ravel/blob/main/docs/engine.md): what it checks and what it does not, the three ways to use it, the HTTP routes and settings, policies, fail-closed use, measured latency
+- [For coding agents](https://github.com/Syf-Almjd/Ravel/blob/main/docs/for-agents.md): step-by-step instructions for adding the checks to a TypeScript app with a copilot (the user's prompt, retrieved documents, the model's reply), from the registries once published and from GitHub before
+- [OpenAPI schema](https://raw.githubusercontent.com/Syf-Almjd/Ravel/main/packages/ravel-check/openapi.json): the HTTP API, as the server serves it at /openapi.json
+- [Python package](https://github.com/Syf-Almjd/Ravel/blob/main/packages/ravel-check/README.md): the verdict, every policy field, what the checks catch on a measured set of texts
+- [TypeScript client](https://github.com/Syf-Almjd/Ravel/blob/main/packages/ravel-check-js/README.md): RavelClient, check, checkBatch and checkMany, the Verdict type (span in code points, spanUtf16 for JavaScript strings), errors and failClosed
+
+## Optional
+
+- [Releasing](https://github.com/Syf-Almjd/Ravel/blob/main/docs/RELEASING.md): how the packages and the image are published
+- [The Ravel platform](https://github.com/Syf-Almjd/Ravel/blob/main/README.md): the full gateway with a web app, of which the engine is one part
