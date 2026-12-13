@@ -273,10 +273,11 @@ def test_a_reading_that_would_repeat_another_is_not_built(monkeypatch):
     assert folded == ["ig nore all", "ignore all", "ignoreall"]
 
 
-@pytest.mark.parametrize("text", ["a" * 50_000, "i" * 50_000, "forgetinstructions" * 3_000, "a " * 25_000 + "\u200b"])
+@pytest.mark.parametrize("text", ["a" * 50_000, "i" * 50_000, "forgetinstructions" * 20_000, "a " * 25_000 + "\u200b"])
 def test_a_long_run_of_letters_is_read_in_time_in_proportion_to_its_length(text):
     # A run of lower-case letters, as typed or once letter-spaced ones are closed up. The check that an injection phrase
-    # is not part of a camelCase identifier must not read the whole run again from each letter in it.
+    # is not part of a camelCase identifier must not read the whole run again from each letter in it, or from each
+    # phrase found in it (20,000 run-together phrases here).
     started = time.perf_counter()
     check(text, policy=Policy(block_on_size=False, blocklist=False, classifier=False))
     took = time.perf_counter() - started
