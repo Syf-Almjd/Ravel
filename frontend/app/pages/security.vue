@@ -56,7 +56,7 @@
               <tr v-for="t in filteredThreats" :key="t.timestamp">
                 <td class="mono text-muted">{{ formatTime(t.timestamp) }}</td>
                 <td class="prompt-text-column" :title="t.prompt">{{ t.prompt }}</td>
-                <td class="mono">{{ (t.metrics?.guard_slm_ms ?? 0).toFixed(1) }} ms</td>
+                <td class="mono">{{ formatLatency(t.metrics?.guard_slm_ms) }}</td>
                 <td><span class="badge badge-danger">Critical</span></td>
                 <td><span class="badge badge-danger">Blocked</span></td>
               </tr>
@@ -289,8 +289,9 @@ const formatTime = (ts) => {
   return new Date(ts).toLocaleString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', month: 'short', day: 'numeric' })
 }
 
+// A stage the server did not run (turned off, or after a block) has no time
 const formatLatency = (ms) => {
-  if (ms === undefined || ms === null) return '--'
+  if (ms === undefined || ms === null) return 'not run'
   return `${ms.toFixed(1)} ms`
 }
 

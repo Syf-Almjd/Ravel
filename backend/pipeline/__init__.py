@@ -133,9 +133,9 @@ class Pipeline:
                 if name == "dola" and not config.get("enable_dola", True):
                     continue
 
-            # If the Guard blocked the request, skip everything after it
-            # (no point running inference on a malicious input)
-            if ctx.guard_blocked and name not in ("sanitizer", "guard"):
+            # Once a stage has blocked the request, skip everything after it, so that a stage that did not run
+            # reports no time (no point running inference on a malicious input)
+            if ctx.guard_blocked:
                 continue
 
             # Run this stage and measure how long it takes

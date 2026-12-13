@@ -341,6 +341,12 @@ class BenchmarkRequest(BaseModel):
 
 # ─── API Routes ──────────────────────────────────────────────
 
+def stage_times(stage_lats: dict) -> dict:
+    """Each stage's measured time in ms, rounded; None for a stage that did not run (disabled, or after a block)."""
+    names = {"sanitizer_ms": "sanitizer", "guard_slm_ms": "guard", "ease_ms": "ease", "drag_ms": "drag", "dola_ms": "dola"}
+    return {key: None if stage not in stage_lats else round(stage_lats[stage], 2) for key, stage in names.items()}
+
+
 def append_to_history(user_id: str, req_prompt: str, res_text: str, metrics: dict):
     """Helper to keep telemetry and request history logs updated."""
     telemetry_data.append((user_id, metrics))
@@ -432,18 +438,10 @@ async def process_query(
 
     # Calculate metrics for telemetry list
     stage_lats = res["pipeline_trace"]["stage_latencies_ms"]
-    guard_slm_ms = stage_lats.get("guard", 0.0)
-    ease_ms = stage_lats.get("ease", 0.0)
-    drag_ms = stage_lats.get("drag", 0.0)
-    dola_ms = stage_lats.get("dola", 0.0)
     total_latency_ms = res["pipeline_trace"]["total_latency_ms"]
 
     metrics = {
-        "sanitizer_ms": round(stage_lats.get("sanitizer", 0.0), 2),
-        "guard_slm_ms": round(guard_slm_ms, 2),
-        "ease_ms": round(ease_ms, 2),
-        "drag_ms": round(drag_ms, 2),
-        "dola_ms": round(dola_ms, 2),
+        **stage_times(stage_lats),
         "total_latency_ms": round(total_latency_ms, 2),
         "ris_score": round(res["ris_score"] / 100.0, 2),
         "safeguarded": True,
@@ -600,7 +598,7 @@ def start_chat_turn(db, req: ChatRequest, user: database.User) -> tuple[str, str
 
 
 def save_chat_turn(
-    db, req: ChatRequest, user_id: str, res: dict, metrics: dict, guard_slm_ms: float
+    db, req: ChatRequest, user_id: str, res: dict, metrics: dict, guard_slm_ms: float | None
 ) -> bool:
     """The database work after the model answered: save the answer and the request log, and the threat if the prompt
     was blocked. Returns whether memories are to be taken from this chat: the deployment and the admin both allow it."""
@@ -701,18 +699,11 @@ async def process_chat(
 
     # Compute metrics for chat.js
     stage_lats = res["pipeline_trace"]["stage_latencies_ms"]
-    guard_slm_ms = stage_lats.get("guard", 0.0)
-    ease_ms = stage_lats.get("ease", 0.0)
-    drag_ms = stage_lats.get("drag", 0.0)
-    dola_ms = stage_lats.get("dola", 0.0)
+    guard_slm_ms = stage_lats.get("guard")
     total_latency_ms = res["pipeline_trace"]["total_latency_ms"]
 
     metrics = {
-        "sanitizer_ms": round(stage_lats.get("sanitizer", 0.0), 2),
-        "guard_slm_ms": round(guard_slm_ms, 2),
-        "ease_ms": round(ease_ms, 2),
-        "drag_ms": round(drag_ms, 2),
-        "dola_ms": round(dola_ms, 2),
+        **stage_times(stage_lats),
         "total_latency_ms": round(total_latency_ms, 2),
         "ris_score": round(res["ris_score"] / 100.0, 2),
         "safeguarded": guard_on,
