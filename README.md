@@ -115,6 +115,7 @@ For operators:
 - A memory's importance is a number from 0 to 1 everywhere: the API answers 422 to any other, including NaN, Infinity, true and false. A 422 response lists what was wrong but does not repeat the value sent.
 - The per-address login limits count an IPv6 client by its /64 network.
 - `POST /api/benchmark` runs on the admin's default model.
+- A query or chat prompt longer than 65,536 characters is answered 422 before it is checked. The Ravel checks of a prompt run in worker threads, at most 4 at once, so the server keeps answering other requests while a long prompt is checked.
 
 ---
 
