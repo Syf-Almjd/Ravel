@@ -1,9 +1,9 @@
 # Weekly update pull requests for every dependency the repository pins or bounds
 version: 2
 updates:
-  # The guard's model files are pickles that only the scikit-learn release they were written with loads, so its
-  # updates come with retraining (backend/scripts/train_guard.py), not from Dependabot; nor do new major releases of
-  # numpy and joblib, which read those pickles
+  # The guard's model files are pickles that the package loads only under the scikit-learn release they were written
+  # with, so a scikit-learn update comes with retraining (packages/ravel-check/training), not from Dependabot; nor do
+  # new major releases of numpy and joblib, which read those pickles
   - package-ecosystem: pip
     directory: /backend
     schedule:
