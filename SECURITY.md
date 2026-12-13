@@ -4,10 +4,14 @@
 
 Ravel actively maintains and provides security updates for the following versions:
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 1.x     | :white_check_mark: |
-| < 1.0   | :x:                |
+| Component | Version | Supported |
+| --------- | ------- | --------- |
+| Ravel platform, the server and web app (`ravel-platform`) | 2.x | :white_check_mark: |
+| Ravel platform | < 2.0 | :x: |
+| `ravel-security`, the check engine (`packages/ravel-check`; until its first release on PyPI, installed from GitHub) | 0.2.x | :white_check_mark: |
+| `ravel-security` | < 0.2 | :x: |
+
+The platform's version is the one the server reports (`version` in `backend/app.py`, shown at `/openapi.json` when the API docs are on); the engine's is `ravel.__version__`.
 
 ## Reporting a Vulnerability
 
@@ -15,11 +19,7 @@ The Ravel core team takes the security of AI workflows and LLM agent gateways ex
 
 ### How to Report
 
-1. **GitHub Private Vulnerability Reporting**:
-   - Navigate to the **Security** tab of the [ravel_llm_security repository](https://github.com/Syf-Almjd/ravel_llm_security).
-   - Click on **Report a vulnerability** to open a confidential advisory.
-2. **Email**:
-   - Alternatively, submit details to `security@ravel.dev` with the subject tag `[VULNERABILITY REPORT]`.
+Report privately through GitHub: Security tab → Report a vulnerability (https://github.com/Syf-Almjd/Ravel/security/advisories/new).
 
 ### Please Include:
 - A descriptive summary of the issue (e.g. prompt injection bypass, auth token leakage, or unauthenticated route access).

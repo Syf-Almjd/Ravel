@@ -71,10 +71,13 @@ def test_an_unreachable_model_server_is_reported_and_remembered(client, monkeypa
     assert [connected(client) for _ in range(3)] == [False] * 3
 
 
+HEALTHY = {"status": "healthy", "version": "2.0.0", "ollama_connected": True}
+
+
 def test_the_health_check_names_no_model_logged_in_or_not(client, regular_user, model_server):
     _, headers = regular_user
     for given in ({}, {"Authorization": "Bearer not-a-token"}, headers):
-        assert client.get("/api/health", headers=given).json() == {"status": "healthy", "ollama_connected": True}
+        assert client.get("/api/health", headers=given).json() == HEALTHY
 
 
 def test_the_health_check_answers_when_no_database_connection_can_be_had(client, regular_user, model_server):
@@ -86,4 +89,4 @@ def test_the_health_check_answers_when_no_database_connection_can_be_had(client,
 
     app = sys.modules["app"].app
     app.dependency_overrides[database.get_db] = no_connection
-    assert client.get("/api/health", headers=headers).json() == {"status": "healthy", "ollama_connected": True}
+    assert client.get("/api/health", headers=headers).json() == HEALTHY

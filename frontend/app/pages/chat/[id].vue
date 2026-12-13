@@ -66,10 +66,6 @@
                         <span class="diag-detail-val mono">{{ formatLatency(msg.metrics.total_latency_ms) }}</span>
                       </div>
                       <div class="diag-detail-item">
-                        <span class="diag-detail-label">Time To First Token:</span>
-                        <span class="diag-detail-val mono">{{ formatLatency(msg.metrics.ttft_ms) }}</span>
-                      </div>
-                      <div class="diag-detail-item">
                         <span class="diag-detail-label">Factual Score (RIS):</span>
                         <span class="diag-detail-val mono text-success font-semibold">{{ (msg.metrics.ris_score ?? 0).toFixed(2) }}</span>
                       </div>
@@ -106,18 +102,6 @@
                     </div>
                   </div>
 
-                  <!-- DoLa contrased tokens viz -->
-                  <div v-if="msg.token_stats && msg.token_stats.length > 0" class="dola-tokens-section">
-                    <span class="diag-detail-label block font-semibold text-muted text-small margin-bottom-sm">DOLA CONTRASTED DECODER VALUES</span>
-                    <div class="dola-token-bubbles">
-                      <span v-for="(t, tIdx) in msg.token_stats" :key="tIdx" 
-                            :class="['dola-token', { adjusted: t.adjusted_by_dola }]"
-                            :title="t.adjusted_by_dola ? 'Adjusted by DoLa contrasting layers' : 'Factual token'">
-                        <span class="tok-txt font-semibold">{{ t.token }}</span>
-                        <span class="dola-prob mono">{{ (t.contrasted_prob ?? 0).toFixed(2) }}</span>
-                      </span>
-                    </div>
-                  </div>
                 </div>
               </div>
             </div>
@@ -305,7 +289,6 @@ const handleFormSubmit = async () => {
       sender: 'assistant',
       text: response.response,
       metrics: response.metrics,
-      token_stats: response.token_stats,
       timestamp: new Date().toISOString()
     })
 
@@ -326,7 +309,7 @@ const handleFormSubmit = async () => {
       id: 'msg_error_' + Math.random().toString(36).substring(2, 9),
       sender: 'assistant',
       text: `Gateway Interception Error: ${err.data?.detail || err.message || 'Check connection to backend server.'}`,
-      metrics: { blocked: true, total_latency_ms: 0, ttft_ms: 0, ris_score: 0, guard_slm_ms: 0 },
+      metrics: { blocked: true, total_latency_ms: 0, ris_score: 0 },
       timestamp: new Date().toISOString()
     })
   } finally {
@@ -342,8 +325,9 @@ const formatMsgTime = (ts) => {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
+// A stage the server did not run (turned off, or after a block) has no time
 const formatLatency = (ms) => {
-  if (ms === undefined || ms === null) return '--'
+  if (ms === undefined || ms === null) return 'not run'
   return `${ms.toFixed(1)} ms`
 }
 
@@ -620,49 +604,6 @@ const scrollToBottom = () => {
 .diag-detail-val {
   color: var(--text-primary);
   font-weight: 600;
-}
-
-.dola-tokens-section {
-  margin-top: 16px;
-  border-top: 1px solid var(--border-color);
-  padding-top: 12px;
-}
-
-.dola-token-bubbles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.dola-token {
-  font-family: 'JetBrains Mono', monospace;
-  font-size: 11px;
-  background-color: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  padding: 3px 8px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-secondary);
-  transition: all 0.2s ease;
-}
-
-.dola-token:hover {
-  border-color: var(--text-muted);
-  background-color: var(--bg-hover);
-}
-
-.dola-token.adjusted {
-  background-color: var(--brand-subtle);
-  border-color: var(--brand-border);
-  color: var(--brand-primary);
-}
-
-.dola-prob {
-  font-size: 9px;
-  color: var(--text-muted);
 }
 
 /* Loading bubble */
