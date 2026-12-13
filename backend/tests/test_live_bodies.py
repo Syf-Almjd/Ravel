@@ -6,11 +6,10 @@ of them at once, so its memory stays bounded, and /api/health keeps answering.
 import asyncio
 import subprocess
 import sys
-from urllib.parse import urlsplit
 
 import httpx
 import pytest
-from live import allow_many_files, live_server
+from live import allow_many_files, live_server, open_connections
 
 CONNECTIONS = 300
 CHUNK = 250_000  # Four of them: just under the 1 MiB body limit
@@ -31,14 +30,13 @@ def memory_mb(process) -> float:
 async def hold_bodies(base, process):
     """Open CONNECTIONS connections that each send most of a chunked body and never its end. Returns the server's
     memory before and while they are held, and the status of a health check made meanwhile."""
-    url = urlsplit(base)
     head = (
         b"POST /api/auth/logout HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
         b"Transfer-Encoding: chunked\r\n\r\n"
     )
     chunk = f"{CHUNK:x}\r\n".encode() + b" " * CHUNK + b"\r\n"
     before = memory_mb(process)
-    streams = [await asyncio.open_connection(url.hostname, url.port) for _ in range(CONNECTIONS)]
+    streams = await open_connections(base, CONNECTIONS)
 
     async def send(writer):
         try:
@@ -65,3 +63,4 @@ def test_unfinished_chunked_bodies_on_many_connections_keep_the_servers_memory_b
     before, during, health = asyncio.run(hold_bodies(base, process))
     assert health == 200
     assert during - before < GROWTH, f"the server's memory grew from {before:.0f} MB to {during:.0f} MB"
+
