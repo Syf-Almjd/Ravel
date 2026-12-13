@@ -101,3 +101,12 @@ test('the landing page says the dashboard shows only the total time', () => {
   assert.match(page, /the dashboard shows the total/)
   assert.equal(source('pages/dashboard.vue').match(/metrics\?\.(sanitizer|guard_slm|ease|drag|dola)_ms/), null)
 })
+
+test('a stage the server did not run shows "not run", not 0.0 ms', () => {
+  const security = source('pages/security.vue')
+  assert.equal(security.includes('guard_slm_ms ?? 0'), false)
+  assert.match(security, /formatLatency\(t\.metrics\?\.guard_slm_ms\)/)
+  for (const page of ['pages/security.vue', 'pages/chat/[id].vue']) {
+    assert.match(source(page), /if \(ms === undefined \|\| ms === null\) return 'not run'/, page)
+  }
+})

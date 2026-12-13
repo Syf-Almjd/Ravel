@@ -309,7 +309,7 @@ const handleFormSubmit = async () => {
       id: 'msg_error_' + Math.random().toString(36).substring(2, 9),
       sender: 'assistant',
       text: `Gateway Interception Error: ${err.data?.detail || err.message || 'Check connection to backend server.'}`,
-      metrics: { blocked: true, total_latency_ms: 0, ris_score: 0, guard_slm_ms: 0 },
+      metrics: { blocked: true, total_latency_ms: 0, ris_score: 0 },
       timestamp: new Date().toISOString()
     })
   } finally {
@@ -325,8 +325,9 @@ const formatMsgTime = (ts) => {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
+// A stage the server did not run (turned off, or after a block) has no time
 const formatLatency = (ms) => {
-  if (ms === undefined || ms === null) return '--'
+  if (ms === undefined || ms === null) return 'not run'
   return `${ms.toFixed(1)} ms`
 }
 
