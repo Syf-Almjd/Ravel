@@ -58,6 +58,13 @@ async def in_worker(check_text, text: str, policy: Policy):
     return await asyncio.get_running_loop().run_in_executor(_checks, partial(check_text, text, policy=policy))
 
 
+def note_flags(ctx: PipelineContext, verdict):
+    """Add to ctx.flagged the codes of the verdict's findings that flag without blocking."""
+    for finding in verdict.reasons:
+        if not finding.blocks and finding.code not in ctx.flagged:
+            ctx.flagged.append(finding.code)
+
+
 class Sanitizer:
     """Stage 1: Cleans and validates user input before it goes anywhere else."""
 
@@ -66,6 +73,7 @@ class Sanitizer:
         This is called by the Pipeline orchestrator."""
         # Only the sanitizer here: the blocklist and the classifier are the Guard stage.
         verdict = await in_worker(check, ctx.raw_input, replace(server_policy(), blocklist=False, classifier=False))
+        note_flags(ctx, verdict)
 
         # The cleaned text for downstream stages. The server also sends the model
         # English letters in place of look-alikes, and no surrounding whitespace.
