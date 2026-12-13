@@ -35,6 +35,26 @@ jobs:
         run: |
           pytest backend/tests/ -v
 
+  pip-audit:
+    name: Audit Backend Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Audit the backend's requirements
+        # The advisories in .pip-audit-ignore are skipped, each with its reason
+        run: |
+          python -m pip install --upgrade pip "pip-audit==2.10.1"
+          ignored=$(grep -v '^#' .pip-audit-ignore | awk 'NF { printf "--ignore-vuln %s ", $1 }')
+          pip-audit -r backend/requirements.txt $ignored
+
   ravel-check:
     name: ravel-check (Python ${{ matrix.python }}, ${{ matrix.dependencies }} dependencies)
     runs-on: ubuntu-latest
