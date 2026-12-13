@@ -153,6 +153,15 @@ def test_a_body_that_is_not_a_json_object_is_refused(server, raw):
     assert_error(server.request("POST", "/v1/check", raw=raw), 422, "invalid_request")
 
 
+@pytest.mark.parametrize("raw, at", [(b"{", 1), (b'{"text": "a",}', 12), (b"text=hello", 0), (b'{"text": "a\\q"}', 11)])
+def test_a_body_that_is_not_json_is_refused_naming_the_body(server, raw, at):
+    error = assert_error(server.request("POST", "/v1/check", raw=raw), 422, "invalid_request")
+    assert [d["field"] for d in error["details"]] == ["body"]  # not the position, which is not a field
+    message = error["details"][0]["message"]
+    assert message.startswith("not valid JSON: ") and message.endswith(f" at character {at}") and "'" not in message
+    assert error["message"] == f"the request is not valid: body: {message}"
+
+
 def test_json_nested_too_deep_to_read_is_refused(server):
     r = server.request("POST", "/v1/check", raw=b'{"text": ' + b"[" * 40000 + b"]" * 40000 + b"}")
     assert_error(r, 400, "invalid_request")
