@@ -24,8 +24,13 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import config
 import database
 import memory
+
+# The tests' data directory stands in for backend/data too, so that files a developer's own server left there don't
+# stop the tests' server from starting (config.check_data_dir has tests of its own)
+config.DEFAULT_DATA_DIR = config.DATA_DIR
 from database import Base, User, get_db
 from middleware import create_jwt
 

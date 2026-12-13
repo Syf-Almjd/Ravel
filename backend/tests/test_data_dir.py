@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import config
 import database
 import middleware
@@ -34,3 +36,30 @@ def test_a_server_started_with_a_data_directory_writes_its_files_there_and_nowhe
     subprocess.run([sys.executable, "-c", started], cwd=BACKEND, env=env, check=True, capture_output=True)
     assert {name for name in WRITTEN if (tmp_path / name).is_file()} == set(WRITTEN)
     assert {path.name: path.stat().st_mtime_ns for path in shipped.iterdir()} == before
+
+
+@pytest.mark.parametrize("left", ["ravel.db", ".secret_key", "security_policy.yaml", "chroma_db"])
+def test_a_server_moved_to_a_new_data_directory_does_not_start_while_its_files_are_in_the_old_one(
+    tmp_path, monkeypatch, left
+):
+    old, new = tmp_path / "backend-data", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    (old / left).mkdir() if left == "chroma_db" else (old / left).write_text("x")
+    monkeypatch.setattr(config, "DEFAULT_DATA_DIR", str(old))
+    monkeypatch.setattr(config, "DATA_DIR", str(new))
+    with pytest.raises(RuntimeError) as refused:
+        config.check_data_dir()
+    assert str(refused.value) == (
+        f"RAVEL_DATA_DIR is {new}, but {left} is still in {old}: stop the server, move ravel.db, .secret_key, "
+        f"security_policy.yaml and chroma_db from {old} into {new}, then start it again."
+    )
+    (new / left).mkdir() if left == "chroma_db" else (new / left).write_text("x")
+    config.check_data_dir()  # once the new directory has its own, the server starts
+
+
+def test_the_default_data_directory_is_never_refused(monkeypatch, tmp_path):
+    (tmp_path / "ravel.db").write_text("x")
+    monkeypatch.setattr(config, "DEFAULT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    config.check_data_dir()

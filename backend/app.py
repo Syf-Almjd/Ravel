@@ -112,7 +112,8 @@ request_history: list[tuple[str, dict]] = []
 
 def prepare_database():
     """Create the tables, seed the built-in templates and make the admin account the deployment names."""
-    # 1. Initialize Database
+    # 1. Initialize Database, in the data directory the deployment names, once its files are there
+    config.check_data_dir()
     database.init_db()
 
     # 2. Seed built-in templates from templates.json on first startup
