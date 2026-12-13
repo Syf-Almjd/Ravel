@@ -121,3 +121,11 @@ def test_resetting_the_history_is_for_admins(client, regular_user, admin_user):
     assert len(client.get("/api/requests/history", headers=admin_headers).json()) == 1
     assert client.post("/api/reset-metrics", headers=admin_headers).status_code == 200
     assert client.get("/api/requests/history", headers=admin_headers).json() == []
+
+
+@pytest.mark.parametrize(("method", "path", "body"), [*LOGIN_ONLY, ("GET", "/api/auth/me", None)])
+def test_a_suspended_account_is_refused(client, db_session, regular_user, method, path, body):
+    user, headers = regular_user
+    user.is_active = False
+    db_session.commit()
+    assert client.request(method, path, json=body, headers=headers).status_code == 401
