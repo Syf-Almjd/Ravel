@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Discriminator, Field, StrictBool, St
 from .. import Policy, Verdict
 
 # The policies a request can name. "documents" is the package README's policy for documents, retrieved passages and
-# clinical text: it blocks on injection phrases and chat-template markers and only flags everything else.
+# clinical text: it blocks on injection phrases and chat-template markers and only flags everything else. Neither
+# blocks on an instruction written into a passage for a model (passage_instruction) unless indirect_blocks is set.
 PRESETS = {
     "default": Policy(),
     "documents": Policy(classifier_blocks_input=False, blocklist_blocks_input=False, blocklist_blocks_output=False,
@@ -29,7 +30,8 @@ class PolicyIn(_Strict):
     """A policy: a base (a preset) and the fields that differ from it. The fields are ravel.Policy's."""
 
     base: Preset = "default"
-    sanitizer: StrictBool = Field(None, description="report invisible characters, injection and template markers, size")
+    sanitizer: StrictBool = Field(None, description="report hidden characters, size, injection phrases and template "
+                                                    "markers, and instructions written into a passage for a model")
     blocklist: StrictBool = Field(None, description="run the keyword blocklist")
     classifier: StrictBool = Field(None, description="run the TF-IDF + SVM classifier")
     classifier_threshold: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False, strict=True)] = Field(
@@ -40,6 +42,8 @@ class PolicyIn(_Strict):
     classifier_blocks_input: StrictBool = Field(None, description="false: the classifier only flags a prompt")
     blocklist_blocks_input: StrictBool = Field(None, description="false: a blocklist match in a prompt only flags")
     blocklist_blocks_output: StrictBool = Field(None, description="false: a blocklist match in a reply only flags")
+    indirect_blocks: StrictBool = Field(None, description="true: an instruction written into a passage for a model "
+                                                          "(passage_instruction) blocks; by default it only flags")
 
     def to_policy(self) -> Policy:
         changes = {name: getattr(self, name) for name in self.model_fields_set if name != "base"}
@@ -86,11 +90,14 @@ class BatchIn(_Strict):
 
 class FindingOut(BaseModel):
     stage: str = Field(description="sanitizer | blocklist | classifier")
-    code: str
-    category: str = Field(description="what to decide on: injection, size, hidden_characters, a blocklist category, ...")
+    code: str = Field(description="prompt_injection, passage_instruction, template_marker, blocklist, "
+                                  "classifier_unsafe, ...")
+    category: str = Field(description="what to decide on: injection, indirect_injection, size, hidden_characters, a "
+                                      "blocklist category, ...")
     detail: str
-    span: tuple[int, int] | None = Field(description="[start, end) in sanitized_text, counted in Unicode code points "
-                                                     "(not UTF-16 units), when there is one")
+    span: tuple[int, int] | None = Field(description="[start, end) in the text that was sent, counted in Unicode code "
+                                                     "points (not UTF-16 units), when there is one: text[start:end] is "
+                                                     "what matched")
     blocks: bool
 
 

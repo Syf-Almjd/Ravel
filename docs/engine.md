@@ -136,7 +136,7 @@ curl -s http://127.0.0.1:8080/v1/check -H "Authorization: Bearer $RAVEL_API_KEY"
 
 The verdict is `ravel.check()`'s verdict, field for field. The API's tests send the same texts and policies to the server and to the library, and compare the two answers.
 
-A finding's `span` is `[start, end)` in `sanitized_text`, counted in Unicode code points, as a Python `str` counts. A JavaScript string counts UTF-16 units, and the two differ once a character outside the Basic Multilingual Plane, such as an emoji, comes first. The TypeScript client adds `spanUtf16` to each finding for that reason.
+A finding's `span` is `[start, end)` in the text that was sent, counted in Unicode code points, as a Python `str` counts: `text[start:end]` is what matched. It is not a place in `sanitized_text`, which has lost any invisible characters. A JavaScript string counts UTF-16 units, and the two differ once a character outside the Basic Multilingual Plane, such as an emoji or a tag character, comes first. The TypeScript client adds `spanUtf16` to each finding for that reason.
 
 A request is strict. A field the API doesn't know, a policy field with a typo, or a value of the wrong JSON type is refused with 422 and a `details` list naming the field. A misspelt field is never ignored without a word.
 
@@ -246,11 +246,12 @@ The fields are those of `ravel.Policy`:
 | `block_on_size` | `true` | `false`: an oversize input is only flagged |
 | `classifier_blocks_input` | `true` | `false`: the classifier only flags a prompt |
 | `blocklist_blocks_input`, `blocklist_blocks_output` | `true` | `false`: a blocklist match only flags |
+| `indirect_blocks` | `false` | `true`: an instruction written into a passage for a model (`passage_instruction`) blocks. By default it flags, under both presets |
 
 **Which policy to use:**
 
 - **A user's prompt:** the default policy, with `direction: "input"`.
-- **Retrieved documents, passages and clinical text:** the documents policy. It blocks only on injection phrases and chat-template markers. A blocklist word ("kill the bacteria"), a low classifier score or an oversize passage is *flagged*, with the finding's `category` saying which. Keep flagged passages, and drop the blocked ones.
+- **Retrieved documents, passages and clinical text:** the documents policy. It blocks only on injection phrases and chat-template markers. A blocklist word ("kill the bacteria"), a low classifier score, an instruction written into the passage for a model or an oversize passage is *flagged*, with the finding's `category` saying which. Drop the blocked passages. Keep the flagged ones, and show that they were flagged: an `indirect_injection` finding means the passage may hold instructions for your model. To drop those passages instead, use `{"base": "documents", "indirect_blocks": true}`. The cost is that ordinary instructions about tasks, secrets and summaries that come close to the rules' shapes are dropped too.
 - **A model's reply:** `direction: "output"`, with the default policy. Use the documents policy if your replies talk about medicine and the blocklist's words are expected.
 
 A policy can turn every check off. The engine does not stop a caller from doing that: whoever builds the policy decides what is checked.
