@@ -12,7 +12,7 @@ One tag, `vX.Y.Z`, releases everything. The `Release` workflow (`.github/workflo
 3. **npm**: publishes the TypeScript client, with provenance.
 4. **pypi**: publishes the Python package, with Trusted Publishing.
 5. **image**: builds the image for amd64 and arm64 and pushes it to `ghcr.io/syf-almjd/ravel-security` as `X.Y.Z`, `X.Y` and `latest`, with provenance and an SBOM. Only this job can write packages.
-6. **github-release**: a GitHub Release with the wheel, the sdist, the npm package, the OpenAPI schema and a `SHA256SUMS`.
+6. **github-release**: a GitHub Release with the wheel, the sdist, the npm package, the OpenAPI schema and a `SHA256SUMS`. It downloads the two packages' artifacts by name, and stops before creating the release if its folder holds any other file (`release_checks.py assets`, whose tests run in CI).
 
 The repository's name has a capital R: `Syf-Almjd/Ravel`. npm compares the repository URL in `package.json` with the repository a provenance build runs in, and CI checks that every link spells it this way. Use the same spelling in the forms below. The image's name on ghcr.io is lower case, as ghcr.io requires.
 

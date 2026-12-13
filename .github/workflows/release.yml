@@ -200,6 +200,8 @@ jobs:
 
       - name: Build for amd64 and arm64, and push, with provenance and an SBOM
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false  # no build record among the run's artifacts
         with:
           context: packages/ravel-check
           platforms: linux/amd64,linux/arm64
@@ -222,11 +224,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Get the published files
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Get the published Python files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: python-dist
           path: assets/
-          merge-multiple: true
+
+      - name: Get the published npm package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: assets/
 
       - name: Create the release, with the files and their sums
         env:
@@ -234,6 +247,8 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           cp packages/ravel-check/openapi.json "assets/ravel-security-$VERSION-openapi.json"
+          # Exactly the wheel, the sdist, the npm package and the schema, or no release.
+          python .github/scripts/release_checks.py assets assets "$VERSION"
           (cd assets && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           cat > notes.md <<EOF
           Install:
