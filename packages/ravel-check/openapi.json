@@ -3,7 +3,7 @@
   "info": {
     "title": "Ravel check engine",
     "description": "Ravel's input and output checks over HTTP. A check answers the same verdict as `ravel.check()` in Python.\n\nWhen the server has an API key (RAVEL_API_KEY), every route but `/v1/health` and `/openapi.json` needs\n`Authorization: Bearer <key>`. Every error is JSON: `{\"error\": {\"code\", \"message\", \"request_id\"}}`. Each answer\ncarries an `X-Request-ID` header, the one the request sent when it is 1 to 64 of `A-Z a-z 0-9 . _ -`.",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
     "/v1/check": {

@@ -28,7 +28,7 @@ const verdict = (text, blocked) => ({
     : [],
   sanitized_text: text,
   scores: {},
-  version: "0.1.0",
+  version: "0.2.0",
   model_sha: "m",
   ms: 1,
 });
