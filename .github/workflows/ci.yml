@@ -13,10 +13,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.11"
           cache: "pip"
@@ -52,10 +52,10 @@ jobs:
             dependencies: oldest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Python ${{ matrix.python }}
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python }}
 
@@ -84,7 +84,7 @@ jobs:
           /tmp/clean/bin/python -c "import ravel; assert 'site-packages' in ravel.__file__, ravel.__file__; print('tested', ravel.__file__)"
 
   frontend-build:
-    name: Frontend Static Generation
+    name: Frontend Type-check, Tests, Audit and Static Generation
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -92,10 +92,10 @@ jobs:
         working-directory: frontend
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: 22
           cache: "npm"
@@ -104,8 +104,14 @@ jobs:
       - name: Install Frontend Dependencies
         run: npm ci
 
+      - name: Type-check
+        run: npx nuxi typecheck
+
       - name: Run Frontend Tests
         run: npm test
+
+      - name: Audit dependencies (high and critical)
+        run: npm audit --audit-level=high
 
       - name: Build and Prerender Nuxt App
         run: npm run generate
