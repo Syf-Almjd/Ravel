@@ -184,7 +184,7 @@
             <div class="trace-node">
               <span class="node-icon checked">✔</span>
               <span class="node-label">Unicode Sanitizer</span>
-              <span class="node-time mono">&lt; 0.1ms</span>
+              <span class="node-time mono">{{ formatLatency(inspectedRequestItem.metrics.sanitizer_ms) }}</span>
             </div>
             <div class="trace-node">
               <span class="node-icon checked">✔</span>

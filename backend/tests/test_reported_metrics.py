@@ -3,7 +3,7 @@ The metrics a query or chat reports are measured: no time to first token is repo
 whole, so none is measured), and a query always runs through the safety layers, whatever the request asks.
 """
 
-MEASURED = {"guard_slm_ms", "ease_ms", "drag_ms", "dola_ms", "total_latency_ms", "ris_score", "safeguarded",
+MEASURED = {"sanitizer_ms", "guard_slm_ms", "ease_ms", "drag_ms", "dola_ms", "total_latency_ms", "ris_score", "safeguarded",
             "applied_cot", "blocked"}
 
 

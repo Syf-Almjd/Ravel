@@ -1,6 +1,6 @@
 # Contributing to Ravel
 
-Thank you for your interest in contributing to Ravel! Ravel is an open-source zero-trust runtime security platform engineered to protect Small Language Models (SLMs) and autonomous AI agents without sacrificing inference speed.
+Thank you for your interest in contributing to Ravel! Ravel is an open-source zero-trust runtime security platform for Small Language Models (SLMs) and the agents built on them.
 
 ## Code of Conduct
 

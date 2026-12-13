@@ -44,3 +44,37 @@ test('a chat shows no per-token values, which the server does not measure', () =
     assert.equal(source(page).includes('CONTRASTED'), false, page)
   }
 })
+
+test('the landing page claims only what exists and takes the version from the server', () => {
+  const page = source('pages/index.vue')
+  for (const made of ['v2.4', 'OpenAI', 'Anthropic', 'Gemini', 'commercial APIs', 'tool call', 'memory poisoning', '30+']) {
+    assert.equal(page.includes(made), false, made)
+  }
+  assert.match(page, /\/api\/health`\)\)\.version/)
+})
+
+test('the walkthrough and the example session say they are illustrations, with no times or scores', () => {
+  const sandbox = source('components/InteractiveSandbox.vue')
+  assert.match(sandbox, /Illustration/)
+  assert.match(sandbox, /nothing is sent to a server/)
+  for (const made of ['latency', 'score:', 'ms<']) assert.equal(sandbox.includes(made), false, made)
+  assert.match(source('components/TerminalMock.vue'), /illustration/)
+  assert.equal(source('components/TerminalMock.vue').includes('SILENT_TERMINATE'), false)
+})
+
+test('no page states a stage time that was not measured', () => {
+  const timed = /\d+(\.\d+)?\s*ms</
+  for (const page of ['pages/index.vue', 'components/InteractiveSandbox.vue', 'pages/security.vue', 'pages/docs.vue']) {
+    assert.equal(timed.test(source(page)), false, page)
+  }
+  assert.equal(source('pages/security.vue').includes('&lt; 0.1ms'), false)
+})
+
+test('the guard and the DoLa check are described as what they are, not as reading the model\'s layers', () => {
+  for (const page of ['pages/chat.vue', 'pages/docs.vue', 'pages/index.vue', 'components/InteractiveSandbox.vue']) {
+    const text = source(page)
+    for (const made of ['early layer', 'late layer', 'Layer Contrast', 'layer decoding', 'contrasted layer', 'early vs late']) {
+      assert.equal(text.includes(made), false, `${page}: ${made}`)
+    }
+  }
+})
