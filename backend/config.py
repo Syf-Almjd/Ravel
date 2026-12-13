@@ -11,7 +11,25 @@ from urllib.parse import urlsplit
 
 # Where the server writes its database, its token signing key, its security policy and its knowledge store:
 # RAVEL_DATA_DIR, else backend/data, beside the data the server ships with.
-DATA_DIR = os.environ.get("RAVEL_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+DEFAULT_DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+DATA_DIR = os.environ.get("RAVEL_DATA_DIR") or DEFAULT_DATA_DIR
+WRITTEN_FILES = ("ravel.db", ".secret_key", "security_policy.yaml", "chroma_db")
+
+
+def check_data_dir():
+    """Refuse to start in a new data directory while the files the server wrote are still in backend/data and not
+    in the new one: it would start with no accounts and a new signing key."""
+    if os.path.realpath(DATA_DIR) == os.path.realpath(DEFAULT_DATA_DIR):
+        return
+    left = [name for name in WRITTEN_FILES
+            if os.path.exists(os.path.join(DEFAULT_DATA_DIR, name)) and not os.path.exists(os.path.join(DATA_DIR, name))]
+    if left:
+        verb = "is" if len(left) == 1 else "are"
+        raise RuntimeError(
+            f"RAVEL_DATA_DIR is {DATA_DIR}, but {', '.join(left)} {verb} still in {DEFAULT_DATA_DIR}: stop the server, "
+            f"move {', '.join(WRITTEN_FILES[:-1])} and {WRITTEN_FILES[-1]} from {DEFAULT_DATA_DIR} into {DATA_DIR}, "
+            "then start it again."
+        )
 
 # ─── SLM Backend ─────────────────────────────────────────────
 # These control which AI model Ravel talks to for generating responses.

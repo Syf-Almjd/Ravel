@@ -81,6 +81,14 @@ docker compose exec ollama ollama pull gemma3:1b
 2. Review the admin accounts on the Admin page, and set any account that should not be an admin back to a user.
 3. Install the backend's dependencies again (`pip install -r backend/requirements.txt`), or rebuild the image with `docker compose up -d --build`: the server needs FastAPI 0.164.0 or later.
 4. Open the Admin page and check each setting, then save. The server now enforces them, and a stored value it can't read shows as off or 0 until it is saved again.
+5. Without Docker, in a git checkout whose admin saved a security policy: `backend/data/security_policy.yaml` is no longer tracked, so `git pull` stops on it. Keep it, pull, and put it back:
+   ```bash
+   cp backend/data/security_policy.yaml ../security_policy.yaml.saved
+   git checkout -- backend/data/security_policy.yaml
+   git pull
+   cp ../security_policy.yaml.saved backend/data/security_policy.yaml   # or into $RAVEL_DATA_DIR, if you set it
+   ```
+   At startup the server applies the policy's thresholds, removes the settings it does not apply from the file, and logs which ones it removed. With Docker, the policy is in the data volume and needs nothing.
 
 #### What users and operators will notice
 For users:
@@ -186,7 +194,7 @@ The server is configured by environment variables, set where it is deployed.
 | `RAVEL_ADMIN_EMAIL`, `RAVEL_ADMIN_PASSWORD` | none | The admin account, made at startup if no account has that email. Without them there is no admin (registering always makes a user) and the server says so at startup; with only one of the two it does not start. An existing account with that email is left as it is: when it is not an admin, the server logs a warning, and when there is also no admin account, it does not start (set another email). |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | The Ollama server every query, chat and health check calls. A request can name only a model the admin allows on it (see Admin settings), never another address. |
 | `RAVEL_JWT_SECRET` | a key file | The key that signs login tokens, 32 characters or more. Without it the server writes one to `.secret_key` in the data directory, readable by the server's user only. |
-| `RAVEL_DATA_DIR` | `backend/data` | Where the server writes its database (`ravel.db`), its token signing key (`.secret_key`), the security policy (`security_policy.yaml`, written with the default policy on first use) and the knowledge store (`chroma_db`). |
+| `RAVEL_DATA_DIR` | `backend/data` | Where the server writes its database (`ravel.db`), its token signing key (`.secret_key`), the security policy (`security_policy.yaml`, written with the default policy on first use) and the knowledge store (`chroma_db`). Give an absolute path. To move an existing deployment, stop the server and move those four from `backend/data` into the new directory: the server does not start while any of them is still in `backend/data` and not in the new directory. |
 | `RAVEL_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | The web origins, other than the server's own, whose pages may call the API from a browser. The built frontend is served by the server itself and needs none. A wildcard is refused. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where `python app.py` listens. |
 | `RAVEL_API_DOCS` | off | Set to `true` to serve the API's own documentation at `/docs`, `/redoc` and `/openapi.json`. Off, those addresses serve the web app like any other page. |
