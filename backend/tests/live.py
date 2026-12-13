@@ -112,7 +112,10 @@ def live_server(
     engine.dispose()
 
     port = free_port()
-    env = {**os.environ, "RAVEL_JWT_SECRET": middleware.JWT_SECRET, "OLLAMA_BASE_URL": model or f"http://127.0.0.1:{free_port()}"}
+    env = {
+        **os.environ, "RAVEL_JWT_SECRET": middleware.JWT_SECRET, "RAVEL_DATA_DIR": str(backend / "data"),
+        "OLLAMA_BASE_URL": model or f"http://127.0.0.1:{free_port()}",
+    }
     for name in ("RAVEL_ADMIN_EMAIL", "RAVEL_ADMIN_PASSWORD", "RAVEL_MAX_BODY_BYTES"):
         env.pop(name, None)
     process = subprocess.Popen(

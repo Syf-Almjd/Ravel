@@ -4,6 +4,7 @@ Uses SQLAlchemy ORM with SQLite (a lightweight file-based database).
 Defines all tables and provides session management for the API.
 """
 
+import logging
 import os
 import threading
 from datetime import UTC, datetime
@@ -23,15 +24,17 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import declarative_base, relationship, scoped_session, sessionmaker
 
+import config
+
 
 def utc_now() -> datetime:
     """Return timezone-aware current UTC time."""
     return datetime.now(UTC)
 
 # ─── Database Path ───────────────────────────────────────────
-# We store the database file in backend/data/ravel.db
+# The database file is ravel.db in the data directory (config.DATA_DIR)
 
-DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
+DATA_DIR = config.DATA_DIR
 os.makedirs(DATA_DIR, exist_ok=True)  # Create the data folder if it doesn't exist
 
 DB_PATH = os.path.join(DATA_DIR, "ravel.db")
@@ -260,7 +263,7 @@ class SystemSetting(Base):
 def init_db():
     """Create all tables if they don't exist yet. Called once on server startup."""
     Base.metadata.create_all(bind=engine)
-    print("  Database initialized at:", DB_PATH)
+    logging.getLogger("ravel").info("Database ready at %s", DB_PATH)
 
 
 def in_session(work, *args):

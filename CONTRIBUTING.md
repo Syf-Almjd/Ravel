@@ -1,6 +1,6 @@
 # Contributing to Ravel
 
-Thank you for your interest in contributing to Ravel! Ravel is an open-source zero-trust runtime security platform engineered to protect Small Language Models (SLMs) and autonomous AI agents without sacrificing inference speed.
+Thank you for your interest in contributing to Ravel! Ravel is an open-source zero-trust runtime security platform for Small Language Models (SLMs) and the agents built on them.
 
 ## Code of Conduct
 
@@ -20,8 +20,8 @@ All contributors and participants are expected to adhere to our [Code of Conduct
 
 1. **Fork and Clone the Repository**:
    ```bash
-   git clone https://github.com/<your-username>/ravel_llm_security.git
-   cd ravel_llm_security
+   git clone https://github.com/<your-username>/Ravel.git
+   cd Ravel
    ```
 
 2. **Configure Backend Environment**:
@@ -97,7 +97,7 @@ ruff check .
   - Explicit error handling with FastAPI `HTTPException`.
   - Type annotations on all public functions.
 - **Frontend**:
-  - Vue 3 Composition API `<script setup>` in Nuxt 3.
+  - Vue 3 Composition API `<script setup>` in Nuxt 4.
   - Defensive rendering: always protect optional object properties with optional chaining (`?.`) and nullish coalescing (`??`).
   - No untyped or unhandled promises; use try/catch or graceful `.catch()` fallbacks.
 

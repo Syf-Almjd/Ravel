@@ -2,12 +2,11 @@
   <div class="threat-map-card card hover-lift">
     <div class="card-header">
       <div>
-        <h3 class="card-title">Live Gateway Security & Threat Map</h3>
-        <p class="section-desc">Active Ravel threat intelligence nodes defending local model endpoints</p>
+        <h3 class="card-title">Threat Map (demo)</h3>
+        <p class="section-desc">An illustration with made-up events: it does not show this server's traffic. The requests this server blocked are in Monitor History.</p>
       </div>
       <div class="live-counter">
-        <span class="pulse-beacon threat-pulse"></span>
-        <span class="counter-text font-semibold text-danger">LIVE AUDIT FEED</span>
+        <span class="counter-text font-semibold text-muted">DEMO</span>
       </div>
     </div>
 
@@ -61,7 +60,7 @@
       <!-- Threat Alert overlay toast -->
       <Transition name="fade-slide">
         <div v-if="activeAlert" class="alert-toast glassmorphism">
-          <span class="badge badge-danger">DEFLECTED</span>
+          <span class="badge badge-danger">DEMO</span>
           <div class="toast-body">
             <span class="toast-title font-semibold">{{ activeAlert.type }} Deflected</span>
             <span class="toast-meta text-muted">Gateway Node {{ activeAlert.node }} • {{ activeAlert.latency }}ms</span>
@@ -72,7 +71,7 @@
 
     <!-- Threat Logs List -->
     <div class="threat-log-container">
-      <div class="log-header font-semibold text-muted text-small">RECENT INCIDENT LOGS</div>
+      <div class="log-header font-semibold text-muted text-small">MADE-UP EXAMPLE EVENTS</div>
       <div class="log-list">
         <div v-for="log in threatLogs" :key="log.id" class="log-item animate-fade-in">
           <span class="log-dot threat-pulse"></span>

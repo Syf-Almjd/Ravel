@@ -59,7 +59,7 @@
             <input type="checkbox" v-model="config.raw_mode" class="form-checkbox" />
             <span class="raw-label-text">Raw Mode (Bypass Ravel)</span>
           </label>
-          <p class="policy-desc">Disable all gateway shield verifications. Send prompt directly to model.</p>
+          <p class="policy-desc">Turns off routing, retrieval and the DoLa check, and, for an admin, the guard. The sanitizer always runs, and for everyone else the guard does too.</p>
         </div>
 
         <!-- Individual Toggles -->
@@ -72,7 +72,7 @@
                 <span class="slider"></span>
               </label>
             </div>
-            <p class="policy-desc">SVM classifier operating on early layer activations to flag prompt injections.</p>
+            <p class="policy-desc">A keyword blocklist, then a TF-IDF and linear SVM classifier on the prompt's text, to flag prompt injections. Only an admin can turn it off.</p>
           </div>
 
           <div class="policy-toggle-item card">
@@ -94,18 +94,18 @@
                 <span class="slider"></span>
               </label>
             </div>
-            <p class="policy-desc">Fetches facts from vector database and injects references to prevent hallucinations.</p>
+            <p class="policy-desc">Adds the fact cards from the vector database whose relevance to the prompt passes a threshold.</p>
           </div>
 
           <div class="policy-toggle-item card">
             <div class="toggle-item-header">
-              <span class="policy-title">DoLa Layer Contrasting</span>
+              <span class="policy-title">DoLa Check</span>
               <label class="switch-toggle">
                 <input type="checkbox" v-model="config.enable_dola" :disabled="config.raw_mode" />
                 <span class="slider"></span>
               </label>
             </div>
-            <p class="policy-desc">Contrasts probabilities from early vs late layers to suppress factual hallucinations.</p>
+            <p class="policy-desc">After the answer is generated, counts the words that look uncertain (hedges, numbers, long words) and flags the answer when there are too many. It does not read the model's layers.</p>
           </div>
         </div>
 
