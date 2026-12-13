@@ -12,7 +12,7 @@ You can use it in three ways:
 
 A coding agent adding the engine to a TypeScript app should follow [for-agents.md](for-agents.md), which gives the same steps as direct instructions.
 
-**Before the first release is published**, install from GitHub at one commit of `main`. A registry's package is this one only once `npm view ravel-security repository.url` prints `git+https://github.com/Syf-Almjd/Ravel.git`; [for-agents.md](for-agents.md#step-2-find-out-whether-the-release-is-published) has the checks for all three registries.
+**Before the first release is published**, install from GitHub at one commit of `main`. Whether the release is out is three checks, one for each registry (npm, PyPI and the image), in [step 2 of for-agents.md](for-agents.md#step-2-find-out-whether-the-release-is-published). A registry's package counts as this one only when its check names this repository.
 
 ```bash
 RAVEL_REF=$(git ls-remote https://github.com/Syf-Almjd/Ravel refs/heads/main | cut -f1)
