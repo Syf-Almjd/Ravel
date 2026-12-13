@@ -63,3 +63,21 @@ def test_the_default_data_directory_is_never_refused(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DEFAULT_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
     config.check_data_dir()
+
+
+def test_a_refused_start_names_the_signing_key_and_writes_no_new_one(tmp_path):
+    old, new = tmp_path / "backend-data", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    (old / "ravel.db").write_text("x")
+    (old / ".secret_key").write_text("k" * 64)
+    unset = ("RAVEL_JWT_SECRET", "RAVEL_ADMIN_EMAIL", "RAVEL_ADMIN_PASSWORD")
+    env = {key: value for key, value in os.environ.items() if key not in unset}
+    env["RAVEL_DATA_DIR"] = str(new)
+    # A directory of the test's own stands in for backend/data, which holds the old database and signing key
+    started = (f"import config\nconfig.DEFAULT_DATA_DIR = {str(old)!r}\n"
+               "from fastapi.testclient import TestClient\nimport app\nwith TestClient(app.app): pass\n")
+    run = subprocess.run([sys.executable, "-c", started], cwd=BACKEND, env=env, capture_output=True, text=True)
+    assert run.returncode != 0
+    assert f"RAVEL_DATA_DIR is {new}, but ravel.db, .secret_key are still in {old}" in run.stderr
+    assert sorted(path.name for path in new.iterdir()) == []
