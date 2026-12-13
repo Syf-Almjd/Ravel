@@ -16,6 +16,7 @@ if BACKEND_DIR not in sys.path:
 os.environ["RAVEL_DATA_DIR"] = tempfile.mkdtemp(prefix="ravel-tests-")
 
 import bcrypt
+import httpx
 import pytest
 from app import app
 from fastapi.testclient import TestClient
@@ -24,6 +25,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import database
+import memory
 from database import Base, User, get_db
 from middleware import create_jwt
 
@@ -86,6 +88,28 @@ def nothing_blocking_on_the_event_loop(monkeypatch):
     for each in engines:
         event.remove(each, "before_cursor_execute", on_query)
     assert not seen, f"done on the event loop: {seen[:3]}"
+
+
+STAND_IN_ANSWER = "A reply from the stand-in model."
+
+
+@pytest.fixture(autouse=True)
+def model_stand_in(monkeypatch):
+    """No test reaches a real model server: the pipeline's prompts are answered by a stand-in, which knows no other
+    path (so the health check finds no model server), and memory extraction finds nothing. A test that needs other
+    answers sets its own."""
+
+    def answer(request):
+        if request.url.path == "/api/generate":
+            return httpx.Response(200, json={"response": STAND_IN_ANSWER})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(sys.modules["app"].slm, "client", httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+
+    async def nothing_to_remember(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(memory, "extract_memories", nothing_to_remember)
 
 
 @pytest.fixture(autouse=True)
