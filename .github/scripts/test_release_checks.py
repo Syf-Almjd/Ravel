@@ -1,6 +1,9 @@
 """Tests for release_checks.py, run in CI by the release-checks job. The assets check guards a step that runs only on
 a release tag, so it is tested here, on every pull request."""
 
+import subprocess
+
+import pytest
 import release_checks
 from release_checks import check_assets, release_files
 
@@ -68,3 +71,24 @@ def test_the_release_builds_and_runs_the_image_with_the_steps_every_pull_request
     release = yaml.safe_load((workflows / "release.yml").read_text())["jobs"]["image-test"]
     assert release["steps"] == pull_request["steps"]
     assert release["needs"] == "verify" and release["permissions"] == {"contents": "read"}
+
+
+def pypi_check() -> str:
+    """docs/for-agents.md step 2's PyPI check, as the doc writes it."""
+    doc = (release_checks.ROOT / "docs" / "for-agents.md").read_text()
+    start = doc.index("curl -s https://pypi.org/pypi/ravel-security/")
+    return doc[start:doc.index("\n# published:", start)]
+
+
+@pytest.mark.parametrize("answer, printed", [
+    ('{"message": "Not Found"}', "not published"),  # PyPI's answer for a version it doesn't have
+    ("", "not published"),  # no answer at all
+    ('{"info": {"project_urls": null}}', "not published"),
+    ('{"info": {"project_urls": {"Source": "https://github.com/Syf-Almjd/Ravel/tree/main/packages/ravel-check"}}}',
+     "https://github.com/Syf-Almjd/Ravel/tree/main/packages/ravel-check"),
+])
+def test_the_docs_pypi_check_prints_one_clean_line_whatever_pypi_answers(tmp_path, answer, printed):
+    (tmp_path / "answer").write_text(answer)
+    fake_curl = f'curl() {{ cat "{tmp_path / "answer"}"; }}\n'
+    r = subprocess.run(["bash", "-c", fake_curl + pypi_check()], capture_output=True, text=True, timeout=30)
+    assert (r.stdout, r.stderr) == (printed + "\n", "")

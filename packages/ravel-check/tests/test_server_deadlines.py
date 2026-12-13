@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 from live_server import KEY, Live, clean_env, closed_within, free_port, open_request, read_reply, request, wait_ready
 
+from ravel.server.settings import Settings
+
 BODY = json.dumps({"text": "hello"}).encode()
 
 
@@ -35,6 +37,16 @@ def test_a_body_that_stops_arriving_is_answered_408_and_the_connection_closed(qu
     assert quick.request("POST", "/v1/check", {"text": "hello"}).status == 200  # and it serves on
     line = quick.logged(r.headers["x-request-id"])
     assert line["status"] == 408 and "hel" not in json.dumps(line)
+
+
+def test_a_body_that_passes_the_limit_then_stops_arriving_is_answered_413_not_408(quick):
+    limit = Settings().max_body_bytes  # quick's limit
+    sock = open_request(quick.port, length=limit + 1000, sent=b"x" * (limit + 10))  # over it, and not all sent
+    started = time.monotonic()
+    r = read_reply(sock, timeout=5)
+    assert 0.4 < time.monotonic() - started < 3  # the server waited for the rest, up to the body deadline
+    assert r.status == 413 and r.json["error"]["code"] == "body_too_large" and r.headers["connection"] == "close"
+    assert closed_within(sock, 2)
 
 
 def test_the_body_deadline_counts_the_whole_body_not_each_piece(quick):
