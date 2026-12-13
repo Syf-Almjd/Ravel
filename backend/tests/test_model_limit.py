@@ -97,3 +97,21 @@ def test_the_answer_over_the_limit_says_to_wait(client, regular_user):
         query(client, headers)
     resp = client.post("/api/query", json={"query": "What is binary search?"}, headers=headers)
     assert resp.json()["detail"] == "Too many requests. Try again in 60 seconds."
+
+
+def test_a_request_gives_its_place_with_the_model_back_when_it_ends(client, admin_user, regular_user):
+    _, admin_headers = admin_user
+    _, headers = regular_user
+    answers = [query(client, admin_headers) for _ in range(middleware.MAX_MODEL_REQUESTS + 5)]
+    answers += [chat(client, headers), query(client, headers)]
+    raw = client.post("/api/query/raw", json={"query": "What is binary search?"}, headers=admin_headers).status_code
+    assert answers + [raw] == [200] * (middleware.MAX_MODEL_REQUESTS + 8)
+    assert middleware._model_requests == 0
+
+
+def test_past_the_model_places_a_prompt_is_answered_503_with_retry_after(client, regular_user, monkeypatch, sent):
+    _, headers = regular_user
+    monkeypatch.setattr(middleware, "_model_requests", middleware.MAX_MODEL_REQUESTS)
+    resp = client.post("/api/query", json={"query": "What is binary search?"}, headers=headers)
+    assert (resp.status_code, resp.headers["Retry-After"]) == (503, "5")
+    assert sent == []

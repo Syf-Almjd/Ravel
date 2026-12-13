@@ -77,12 +77,13 @@ docker compose exec ollama ollama pull gemma3:1b
 #### After upgrading an existing deployment
 1. Rotate the token signing key: set a new `RAVEL_JWT_SECRET` of 32 characters or more, or delete the old key file so that a new one is written (`docker compose exec ravel rm /app/backend/data/.secret_key`, then `docker compose restart ravel`; without Docker, delete `backend/data/.secret_key` and restart the server). Everyone logs in again.
 2. Review the admin accounts on the Admin page, and set any account that should not be an admin back to a user.
-3. Install the backend's dependencies again (`pip install -r backend/requirements.txt`; the Docker image does this when it is built): the server needs FastAPI 0.164.0 or later.
+3. Install the backend's dependencies again (`pip install -r backend/requirements.txt`), or rebuild the image with `docker compose up -d --build`: the server needs FastAPI 0.164.0 or later.
 4. Open the Admin page and check each setting, then save. The server now enforces them, and a stored value it can't read shows as off or 0 until it is saved again.
 
 #### What users and operators will notice
 For users:
 - After 5 failed logins on an account in 15 minutes, the next attempt from an address that has failed on it waits, from 1 second up to 5 minutes (see [Login limits](#-configuration)).
+- A browser you have logged in from before waits only from 100 failed logins on an account, not from 20, when they come from elsewhere. Logging in or registering sets a `ravel_device` cookie for this; logging out clears it, and a new password ends every such cookie given before it.
 - Changing your password logs out your other sessions; the one you changed it in stays. A wrong current password counts as a failed login.
 - When the server can't end a session at logout, the app says so and asks whether to log out of this browser anyway.
 - A link to a chat that carries a prompt puts it in the input box; you send it yourself.
@@ -90,15 +91,23 @@ For users:
 - When the model can't answer, the reply is a plain message with a request id to pass on to the operator.
 - New conversations and memories stop at the admin's limits, with a message saying so, and the admin can close registration.
 - A memory import whose `[importance: …]` is not a number from 0 to 1 is refused, naming the line, and nothing from the file is saved.
+- An email address longer than 254 characters is refused (422) at registration and login.
 
 For operators:
-- A request body over 1 MiB is answered 413 before it is read; `RAVEL_MAX_BODY_BYTES` can lower the limit.
+- A request body over 1 MiB is answered 413 before any route runs, whatever the method: at once when it declares its length, and as soon as it passes the limit when it is chunked. `RAVEL_MAX_BODY_BYTES` can lower the limit.
 - `/docs`, `/redoc` and `/openapi.json` are off unless `RAVEL_API_DOCS=true`.
 - The admin settings are enforced, a request can name only an allowed model (by default only the default model), and the Admin page's guard threshold field is gone: the threshold is set in the security policy. An unknown setting or a value that is not valid is answered 400.
 - When `RAVEL_ADMIN_EMAIL` names an existing account that is not an admin, the server logs a warning, and it does not start if there is no admin account at all.
 - An error while asking the model is logged with its request id; the caller gets only the id.
-- `GET /api/health` asks Ollama at most once every 10 seconds, and names the default model only to a logged-in caller.
-- A memory's importance is a number from 0 to 1 everywhere: the API answers 422 to any other.
+- `GET /api/health` asks Ollama at most once every 10 seconds, names no model (`GET /api/models` names the default model to a logged-in caller), and uses no database connection, so it answers while the server is busy.
+- Database work and password hashing run in worker threads, never on the server's event loop, so the server keeps answering under load and stops promptly on SIGTERM. The login limits and the account limits hold for requests handled at the same time.
+- At most 100 requests use the database at once, and at most 20 wait on the model; another is answered 503 with `Retry-After: 5`. A request that waits on the model holds no database connection meanwhile, so the others keep being answered while the model is busy.
+- A chunked request body has 10 seconds to arrive, or the request is answered 408; at most 20 are read at once, and a request with another is answered 503. No route runs for a body that never ends.
+- The image runs uvicorn with `--limit-concurrency 500 --timeout-keep-alive 5`, and so does `python app.py`; use the same when you run uvicorn yourself.
+- Requests made at the same moment that would add the same row (one email registered twice, one new conversation, a setting saved for the first time) are answered as if they came one after another, never 500.
+- A memory's importance is a number from 0 to 1 everywhere: the API answers 422 to any other, including NaN, Infinity, true and false. A 422 response lists what was wrong but does not repeat the value sent.
+- The per-address login limits count an IPv6 client by its /64 network.
+- `POST /api/benchmark` runs on the admin's default model.
 
 ---
 
@@ -129,7 +138,7 @@ python backend/scripts/generate_templates.py
 
 # Launch FastAPI server (set RAVEL_ADMIN_EMAIL and RAVEL_ADMIN_PASSWORD first to have an admin account)
 cd backend
-uvicorn app:app --reload --port 8000
+uvicorn app:app --reload --port 8000 --limit-concurrency 500 --timeout-keep-alive 5
 ```
 
 #### 3. Frontend Setup
@@ -178,9 +187,9 @@ The server is configured by environment variables, set where it is deployed.
 | `RAVEL_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | The web origins, other than the server's own, whose pages may call the API from a browser. The built frontend is served by the server itself and needs none. A wildcard is refused. |
 | `HOST`, `PORT` | `127.0.0.1`, `8000` | Where `python app.py` listens. |
 | `RAVEL_API_DOCS` | off | Set to `true` to serve the API's own documentation at `/docs`, `/redoc` and `/openapi.json`. Off, those addresses serve the web app like any other page. |
-| `RAVEL_MAX_BODY_BYTES` | `1048576` (1 MiB) | The largest request body the server reads, JSON or upload, in bytes. A larger one is answered 413 before any of it is read. It can be set lower, from 1 byte, but not higher: 1 MiB holds the largest memory import (1 MB) with its form fields. |
+| `RAVEL_MAX_BODY_BYTES` | `1048576` (1 MiB) | The largest request body the server reads, JSON or upload, in bytes. A request that declares a larger body (`Content-Length`) is answered 413 before any route runs or any of the body is read; a body sent without a length (chunked) is read up to the limit before any route runs, and answered 413 once it passes it, or 408 when it has not all come within 10 seconds. It can be set lower, from 1 byte, but not higher: 1 MiB holds the largest memory import (1 MB) with its form fields. |
 
-**Login limits.** One client address can make 5 login attempts a minute; the next is answered 429. On each account, failed logins are counted for 15 minutes. After 5 of them, the next attempt has to wait 1 second after the last failure, and the wait doubles with each new failure, up to 5 minutes; an attempt that comes sooner is answered 429 with a `Retry-After` header, and its password is not checked. An address that has had no failed login on that account in those 15 minutes does not wait, so failed logins from somewhere else don't keep the owner out. Once an account has had 20 failed logins in 15 minutes, every address waits. An email with no account is counted and answered the same way. A password change (`PUT /api/auth/me`) checks the current password under the same limits, and a wrong one counts as a failed login on the account.
+**Login limits.** One client address can make 5 login attempts a minute; the next is answered 429. An IPv6 address counts as its /64 network here and below. On each account, failed logins are counted for 15 minutes. After 5 of them, the next attempt has to wait 1 second after the last failure, and the wait doubles with each new failure, up to 5 minutes; an attempt that comes sooner is answered 429 with a `Retry-After` header, and its password is not checked. An address that has had no failed login on that account in those 15 minutes does not wait, so failed logins from somewhere else don't keep the owner out. Once an account has had 20 failed logins in 15 minutes, every address waits, except a browser that has logged in to that account before, which waits from 100: a login (or registering) gives the browser a device cookie, `ravel_device`, which names the account and is signed with the server's secret and the account's password hash (HttpOnly, SameSite=Strict, sent only to `/api/auth`, Secure over HTTPS, kept for a year). Logging out clears it, and a new password ends every cookie given before it; the browser that set the password gets a new one. With the cookie, the browser also waits if its own address has failed on the account, and its address still has 5 attempts a minute. Attempts made at the same time are counted as if they came one after another. An email with no account is counted and answered the same way, and every spelling of an email (case, surrounding spaces) counts on the same account; the server keeps a hash of the email for this, never the email. A password change (`PUT /api/auth/me`) checks the current password under the same limits, and a wrong one counts as a failed login on the account.
 
 **Admin settings.** On the Admin page, an admin sets whether new accounts can register (when closed, registering is answered 403), the most conversations and the most memories one account can have (1 to 100,000; at the limit a new conversation or memory is answered 403, and an import or the memories taken from chats stop there), whether memories are taken from chats, the default model, which a request that names no model is sent to, and the other models a request may name (up to 20; by default none, so only the default model). A request that names any other model is answered 400, admins' requests included. A setting the server doesn't know, or a value that isn't valid, is answered 400 and nothing is saved. The guard's threshold is set in the security policy.
 
@@ -195,11 +204,11 @@ Every route under `/api` needs `Authorization: Bearer <jwt_token>`, except `GET 
 ### Authentication & Users
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/auth/register` | Register a new user (password of 8 characters to 72 bytes) |
-| `POST` | `/api/auth/login` | Authenticate user credentials and receive JWT bearer token |
+| `POST` | `/api/auth/register` | Register a new user (email of at most 254 characters, password of 8 characters to 72 bytes; a longer email is answered 422) |
+| `POST` | `/api/auth/login` | Authenticate user credentials and receive JWT bearer token (a longer email than 254 characters is answered 422) |
 | `GET` | `/api/auth/me` | Fetch active user profile and role |
-| `PUT` | `/api/auth/me` | Change the display name, or the password (with `current_password`); a new password ends every other session of the account, and the session that made the change stays |
-| `POST` | `/api/auth/logout` | Revoke this session's token; answers 500 when it could not be revoked, and the session then stays valid |
+| `PUT` | `/api/auth/me` | Change the display name, or the password (with `current_password`); a new password ends every other session of the account and every device cookie given before it; the session that made the change stays, and its browser gets a new device cookie |
+| `POST` | `/api/auth/logout` | Revoke this session's token and clear the device cookie; answers 500 when it could not be revoked, and the session then stays valid |
 
 Registering an email that already has an account is answered 409. Registering logs the new account in at once, and the server sends no email to confirm an address, so it can't give that email the same answer as a new one: it would have to log the caller into an account that isn't theirs, or hand out a login that doesn't work. Registration counts toward the same 5 attempts a minute per address as logging in, and an admin can close it.
 
@@ -210,7 +219,7 @@ Registering an email that already has an account is answered 409. Registering lo
 | `POST` | `/api/query` | Single-turn prompt submission through the security pipeline |
 | `POST` | `/api/query/raw` | **admin** Bypass security pipeline for red-team benchmarking |
 | `GET` | `/api/models` | The models a request may name, the default first |
-| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open). Ollama is asked at most once every 10 seconds; the default model is named only to a logged-in caller |
+| `GET` | `/api/health` | Healthcheck and Ollama connectivity status (open). Ollama is asked at most once every 10 seconds. It names no model and uses no database connection |
 | `GET` | `/api/telemetry` | Latency metrics of the caller's own requests; of every request for an admin |
 | `GET` | `/api/requests/history` | The caller's own processed queries; every query for an admin |
 | `POST` | `/api/reset-metrics` | **admin** Reset telemetry counters and transaction logs |
