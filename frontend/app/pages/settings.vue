@@ -171,7 +171,7 @@
       <div class="card-header">
         <div>
           <h3 class="card-title">Active Security Policies (YAML)</h3>
-          <p class="card-subtitle">Hot-reload active keyword lists, reasoning pathways, and injection scoring thresholds</p>
+          <p class="card-subtitle">The Guard, routing, retrieval and hallucination thresholds, applied as soon as the policy is saved. A setting the server does not apply is refused.</p>
         </div>
         <button class="btn btn-primary" @click="savePolicy" :disabled="isSavingPolicy">
           {{ isSavingPolicy ? 'Reloading...' : 'Apply & Hot-Reload Policy' }}
