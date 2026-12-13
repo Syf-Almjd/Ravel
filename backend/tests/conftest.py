@@ -113,6 +113,13 @@ def model_stand_in(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def fresh_history(monkeypatch):
+    """Each test starts with no requests in the history or the telemetry, which the server keeps in memory."""
+    monkeypatch.setattr(sys.modules["app"], "request_history", [])
+    monkeypatch.setattr(sys.modules["app"], "telemetry_data", [])
+
+
+@pytest.fixture(autouse=True)
 def fresh_health_check():
     """Each test starts with the model server's status not yet asked."""
     sys.modules["app"]._health.update(checked=float("-inf"), ok=False)
