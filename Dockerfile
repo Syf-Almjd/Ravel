@@ -18,7 +18,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python requirements and Ravel's checks (the ravel-check package, which carries the guard model and its hashes)
+# Install Python requirements and Ravel's checks (packages/ravel-check, the ravel-security package, which carries the
+# guard model and its hashes)
 COPY backend/requirements.txt ./backend/
 COPY packages/ravel-check ./packages/ravel-check
 RUN pip install --no-cache-dir -r backend/requirements.txt ./packages/ravel-check

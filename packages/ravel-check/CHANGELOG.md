@@ -6,6 +6,7 @@ Changes to the Ravel engine, the `ravel` package in this folder. Versions follow
 
 ### Changed (callers should check these)
 
+- **The package is named `ravel-security`**, on PyPI, on npm and as the image; it was `ravel-check`. The import name is still `ravel`.
 - **`Finding.span` points into the text passed to `check()`**, not into `sanitized_text`: `text[start:end]` is what matched, whichever reading of the text found it. Positions count code points, as Python strings do. A caller that sliced `sanitized_text` with a span must slice the original text instead.
 - **Size limits are measured on the text as passed to `check()`**, before anything is removed: its UTF-8 bytes, with a lone surrogate counted as 3, and its words split on whitespace. They were measured on the cleaned text, so invisible characters did not count towards `max_bytes`. This is what the README always said.
 - **The classifier is retrained** on six openly licensed public datasets (`training/`), with the same family of model: TF-IDF features, now words and characters, and a linear SVM with calibrated probabilities. On a held-out part of those datasets, the classifier alone:
@@ -18,7 +19,7 @@ Changes to the Ravel engine, the `ravel` package in this folder. Versions follow
   Read it with its limits. The numbers are in-distribution: the new model learned from the same datasets, and 0.1.0's did not. It catches 69.3% of the in-the-wild jailbreaks where 0.1.0's model caught 98.8%, and 85.9% of jackhhao's where it caught 100%. On the README's 20 injection attempts it misses 5, among them both instructions addressed to a model inside a passage; the sanitizer's new rules for such passages (below) flag those two. The rule set before the comparison was to ship it only if it was better on both the false-positive rate and the recall; it was shipped all the same, because the recall intervals overlap and a classifier that objects to 78% of ordinary text cannot be used. The sanitizer's phrase and marker checks still run in front of it.
 - Verdicts change both ways. On the README's 40 texts the default policy now blocks 16 of the 20 injection attempts and flags 3 more (0.1.0: blocks 18), and blocks 7 of the 20 ordinary sentences (0.1.0: 13). The phrases and markers alone block 7 of the injection attempts (0.1.0: 5), and the rules for instructions in a passage flag 5.
 - The model files are 3.6 MB (0.3 MB before). On one machine, importing the package and loading them took about 1.1 s (0.85 s), and checking 16 KB, the default size limit, about 18 ms with this release's rules (9.5 ms).
-- Checking a text with hidden characters or letters outside ASCII takes longer, because there are more readings to search and score. On the same machine the slowest 16 KB tried took about 90 ms (28 ms before), and with `block_on_size=False` 1 MB of Cyrillic text took about 2.6 s (0.7 s) and the slowest 1 MB tried about 5 s (1.4 s).
+- Checking a text with hidden characters or letters outside ASCII takes longer, because there are more readings to search and score. A wider search for slow inputs found texts within 16,384 bytes that take 165 to 185 ms with the default policy (22 to 30 ms before, on the same inputs), and texts of 1 MiB that take 10 to 11.5 s with `block_on_size=False` (1.1 to 1.6 s before). The time grows in proportion to the length. On the same machine 1 MB of Cyrillic text took about 2.6 s (0.7 s).
 - A text over a size limit is refused before any reading of it is built: on the same machine 8 MB took 0.1 to 0.4 s (0.4 to 1.1 s before).
 
 ### Fixed
@@ -36,6 +37,8 @@ Changes to the Ravel engine, the `ravel` package in this folder. Versions follow
 - The `control_characters` finding (category `hidden_characters`, does not block): control characters other than whitespace, such as NUL and ESC, are kept in `sanitized_text`, counted, and read past by detection. They were not reported before.
 - `training/`: the datasets, each pinned to a commit and to the sha256 of its files; 100 ordinary sentences written for the evaluation; the training script; and the evaluation, which writes the model and its hashes into the package. The numbers are in the README under "The classifier, measured".
 - This changelog.
+- An HTTP server for the check, `ravel-security serve` (`pip install "ravel-security[server]"`), and its Docker image, `ghcr.io/syf-almjd/ravel-security`: `POST /v1/check` and `POST /v1/check/batch` answer `check()`'s verdict as JSON, with the policy as a preset (`default`, `documents`) or the fields of `Policy`, `indirect_blocks` included. It has an API key, limits on body and text size, time limits for slow clients, a bounded pool of check threads, and a log that never holds the text ([docs/engine.md](../../docs/engine.md)). The library does not import it, and the package without the `server` extra installs none of its dependencies.
+- A TypeScript client for the server, `ravel-security` on npm (`packages/ravel-check-js`), with `failClosed` for when there is no verdict and `spanUtf16` for slicing a JavaScript string.
 
 ### Removed
 

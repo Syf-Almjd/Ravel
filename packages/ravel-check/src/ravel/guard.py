@@ -93,7 +93,7 @@ def _unpickle(name: str, raw: bytes):
         try:
             return joblib.load(io.BytesIO(raw))
         except Exception as e:
-            hint = "install the scikit-learn and numpy versions ravel-check requires"
+            hint = "install the scikit-learn and numpy versions ravel-security requires"
             if isinstance(e, InconsistentVersionWarning):
                 hint = (f"this model needs scikit-learn {e.original_sklearn_version}, and "
                         f"{e.current_sklearn_version} is installed")
