@@ -119,3 +119,11 @@ def test_the_platform_the_security_policy_and_the_server_name_the_same_version()
     major = version.split(".")[0]
     assert f"| {major}.x     | :white_check_mark: |" in supported
     assert f"| < {major}.0   | :x:                |" in supported
+
+
+def test_every_backend_requirement_has_an_upper_bound_and_none_is_unused():
+    with open(os.path.join(ROOT, "backend", "requirements.txt")) as f:
+        lines = [line.split("#")[0].strip() for line in f]
+    requirements = [line for line in lines if line]
+    assert requirements and all(",<" in line for line in requirements), requirements
+    assert not [line for line in requirements if line.startswith("langchain")]
