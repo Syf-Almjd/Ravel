@@ -4,7 +4,11 @@ JSON answer for any error the routes did not answer themselves.
 The key is checked before any of the body is read. A check that would be refused anyway (the server is starting, or
 the pool is full) is refused next, also before the body is read. Then the body is read here, before the routes see
 it: a body over the limit is answered 413 as soon as its declared length, or the bytes received, pass the limit, and
-a body that has not all arrived within RAVEL_BODY_TIMEOUT seconds is answered 408. Both close the connection."""
+a body that has not all arrived within RAVEL_BODY_TIMEOUT seconds is answered 408. Both close the connection.
+
+When the server stops, it calls `stop` (the pool's: the checks still queued are answered at once), through the
+lifespan state that uvicorn hands each connection. A request it is still waiting for when RAVEL_SHUTDOWN_TIMEOUT ends
+is answered 503 shutting_down, in JSON, and its connection closed."""
 
 import asyncio
 import hmac
@@ -25,6 +29,7 @@ Send = Callable[[Message], Awaitable[None]]
 # (status, code, message, headers) for a request refused before its body is read, or None to read it
 Refusal = tuple[int, str, str, dict[str, str]]
 Precheck = Callable[[str], "Refusal | None"]
+STOP_KEY = "ravel.stop"  # where the lifespan state holds the stop callable, for serving.HeaderDeadlineProtocol
 
 OPEN_PATHS = frozenset({"/v1/health", "/openapi.json"})  # answered without the API key
 KNOWN_PATHS = OPEN_PATHS | {"/v1/check", "/v1/check/batch", "/v1/version"}
@@ -52,14 +57,18 @@ def header(scope: Scope, name: bytes) -> bytes | None:
 
 
 class Gate:
-    def __init__(self, app: Callable, settings: Settings, precheck: Precheck | None = None):
+    def __init__(self, app: Callable, settings: Settings, precheck: Precheck | None = None,
+                 stop: Callable[[], None] | None = None):
         self.app = app
         self.settings = settings
         self.key = settings.api_key.encode()
         self.precheck = precheck or (lambda _path: None)
+        self.stop = stop
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":
+            if self.stop is not None and isinstance(scope.get("state"), dict):
+                scope["state"][STOP_KEY] = self.stop
             await self.app(scope, receive, send)
             return
         if scope["type"] != "http":  # a WebSocket: not served (uvicorn runs with ws="none", so none should arrive)
@@ -102,6 +111,10 @@ class Gate:
             replay = await self.read_body(scope, receive, send_with_id, request_id)
             if replay is not None:
                 await self.app(scope, replay, send_with_id)
+        except asyncio.CancelledError:  # the server is stopping, and has waited RAVEL_SHUTDOWN_TIMEOUT for this
+            if status == 0:
+                await send_json(send_with_id, 503, error_body(
+                    "shutting_down", "the server is stopping; send the request again", request_id), CLOSE)
         except Exception as error:  # the routes answer every error they expect; this is the last resort
             if status == 0:
                 await send_json(send_with_id, 500, error_body("internal", "the server failed to answer; the "
@@ -141,10 +154,6 @@ class Gate:
             except TimeoutError:
                 await send_json(send, 408, error_body(
                     "body_timeout", f"the request body did not all arrive within {seconds} s", request_id), CLOSE)
-                return None
-            except asyncio.CancelledError:  # the server is stopping, and has waited RAVEL_SHUTDOWN_TIMEOUT for this
-                await send_json(send, 503, error_body(
-                    "shutting_down", "the server is stopping; send the request again", request_id), CLOSE)
                 return None
             if message["type"] == "http.disconnect":
                 scope["state"]["log"]["disconnected"] = True

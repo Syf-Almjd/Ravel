@@ -102,7 +102,7 @@
             }
           },
           "503": {
-            "description": "starting (the classifier is loading) or overloaded; see Retry-After",
+            "description": "starting (the classifier is loading) or overloaded, see Retry-After; or shutting_down, and the connection is closed",
             "content": {
               "application/json": {
                 "schema": {
@@ -225,7 +225,7 @@
             }
           },
           "503": {
-            "description": "starting (the classifier is loading) or overloaded; see Retry-After",
+            "description": "starting (the classifier is loading) or overloaded, see Retry-After; or shutting_down, and the connection is closed",
             "content": {
               "application/json": {
                 "schema": {
@@ -326,7 +326,7 @@
             }
           },
           "503": {
-            "description": "starting (the classifier is loading) or overloaded; see Retry-After",
+            "description": "starting (the classifier is loading) or overloaded, see Retry-After; or shutting_down, and the connection is closed",
             "content": {
               "application/json": {
                 "schema": {

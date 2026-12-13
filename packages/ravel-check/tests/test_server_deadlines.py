@@ -4,10 +4,14 @@ off, a stopping server doesn't wait on it for ever, and the number of open conne
 import json
 import signal
 import socket
+import subprocess
+import sys
+import threading
 import time
+from pathlib import Path
 
 import pytest
-from live_server import KEY, Live, closed_within, open_request, read_reply
+from live_server import KEY, Live, clean_env, closed_within, free_port, open_request, read_reply, request, wait_ready
 
 BODY = json.dumps({"text": "hello"}).encode()
 
@@ -143,10 +147,33 @@ def test_a_stopping_server_ends_a_request_still_open_and_exits_within_the_shutdo
         assert time.monotonic() - started < 5
         try:  # told to send it again, in JSON, and the connection closed
             r = read_reply(sock, timeout=2)
-            assert r.status == 503 and r.json["error"]["code"] == "shutting_down" and closed_within(sock, 2)
+            assert r.status == 503 and r.json["error"]["code"] == "shutting_down" and r.headers["connection"] == "close"
+            assert closed_within(sock, 2)
         except ConnectionError:  # or only closed: on Python 3.11 the process can end before the answer is written
             pass
         assert all(isinstance(line, dict) for line in live.log_lines())  # every line JSON, the ending included
         assert "hel" not in live.log()
     finally:
         live.stop()
+
+
+def test_a_stopping_server_answers_a_check_still_running_and_exits_without_waiting_for_it():
+    port = free_port()
+    process = subprocess.Popen([sys.executable, str(Path(__file__).with_name("slow_server.py")), str(port), KEY],
+                               env=clean_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wait_ready(port, process)
+        box = []
+        thread = threading.Thread(target=lambda: box.append(request(port, "POST", "/v1/check", {"text": "hello"})))
+        thread.start()
+        time.sleep(0.5)  # the check is running, for a minute
+        started = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        assert process.wait(10) in (0, -signal.SIGTERM)
+        assert time.monotonic() - started < 5  # the shutdown wait (1 s), not the check's minute
+        thread.join(5)
+        r = box[0]
+        assert r.status == 503 and r.json["error"]["code"] == "shutting_down" and r.headers["connection"] == "close"
+    finally:
+        process.kill()
+        process.wait()

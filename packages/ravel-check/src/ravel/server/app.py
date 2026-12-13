@@ -20,7 +20,7 @@ from .. import ModelIntegrityError, Verdict, __version__, check
 from . import logs
 from . import settings as settings_module
 from .gate import OPEN_PATHS, Gate, error_body
-from .pool import CheckPool, CheckTimeout, Overloaded
+from .pool import CheckPool, CheckTimeout, Overloaded, ShuttingDown
 from .schemas import (
     PRESETS,
     BatchIn,
@@ -50,13 +50,15 @@ ERRORS = {
     415: {"model": ErrorOut, "description": "the body is not sent as application/json"},
     422: {"model": ErrorOut, "description": "the request is not valid; `details` names each field"},
     500: {"model": ErrorOut, "description": "the server failed; the log line with the request id says where"},
-    503: {"model": ErrorOut, "description": "starting (the classifier is loading) or overloaded; see Retry-After"},
+    503: {"model": ErrorOut, "description": "starting (the classifier is loading) or overloaded, see Retry-After; or "
+                                            "shutting_down, and the connection is closed"},
     504: {"model": ErrorOut, "description": "the check did not finish within the time limit"},
 }
 CHECK_PATHS = frozenset({"/v1/check", "/v1/check/batch"})
 STARTING = (503, "starting", "the classifier is still loading; try again in a moment", {"retry-after": "1"})
 OVERLOADED = (503, "overloaded", "every check thread is busy and the queue is full; try again shortly",
               {"retry-after": "1"})
+SHUTTING_DOWN = (503, "shutting_down", "the server is stopping; send the request again", {"connection": "close"})
 
 
 class ApiError(Exception):
@@ -73,6 +75,8 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
         """A check that would be refused once its body was read is refused before: reading it would be wasted."""
         if path not in CHECK_PATHS:
             return None
+        if pool.stopping:
+            return SHUTTING_DOWN
         if not state["ready"]:
             return STARTING
         return OVERLOADED if pool.full else None
@@ -111,6 +115,8 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
             return await pool.run(fn)
         except Overloaded:  # it filled up while the body was read
             raise ApiError(*OVERLOADED) from None
+        except ShuttingDown:  # the server began to stop while the body was read, or while the check was queued
+            raise ApiError(*SHUTTING_DOWN) from None
         except CheckTimeout:
             raise ApiError(504, "timeout", f"the check did not finish within {settings.timeout} s") from None
 
@@ -199,7 +205,7 @@ def create_app(settings: Settings, *, check_fn: Callable[..., Verdict] = check) 
         return api.openapi_schema
 
     api.openapi = openapi  # type: ignore[method-assign]
-    return Gate(api, settings, precheck)
+    return Gate(api, settings, precheck, stop=pool.stop)
 
 
 def create_app_from_env() -> Gate:
