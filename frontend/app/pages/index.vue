@@ -30,7 +30,7 @@
         <div class="hero-content">
           <div v-if="version" class="badge badge-info margin-bottom-sm">Ravel {{ version }}</div>
           <h1 class="gradient-text">Zero-Trust Security Skins for AI Agents</h1>
-          <p>Put Ravel's checks in front of a local model on Ollama. Prompts with hidden characters, injection phrases, blocklisted requests or a high classifier score are refused before the model is asked; the answer gets a heuristic score; and each stage's time is measured for every request.</p>
+          <p>Put Ravel's checks in front of a local model on Ollama. Hidden characters are removed from a prompt and flagged; prompts with injection phrases, blocklisted requests or a high classifier score are refused before the model is asked; the answer gets a heuristic score; and each stage that runs is timed.</p>
           <div class="hero-actions">
             <NuxtLink to="/register" class="btn btn-primary btn-lg">Deploy Security Skin</NuxtLink>
             <a href="#playground" class="btn btn-secondary btn-lg">See the Pipeline Walkthrough</a>

@@ -88,3 +88,9 @@ test('the dashboard lists no node that the server does not have', () => {
 test('the app has no page unrelated to Ravel', () => {
   assert.equal(existsSync(new URL('../app/pages/retro.vue', import.meta.url)), false)
 })
+
+test('the landing page says hidden characters are removed and flagged, not refused', () => {
+  const page = source('pages/index.vue')
+  assert.equal(/hidden characters[^.;]*are refused/i.test(page), false)
+  assert.match(page, /Hidden characters are removed from a prompt and flagged; prompts with injection phrases, blocklisted requests or a high classifier score are refused before the model is asked/)
+})
