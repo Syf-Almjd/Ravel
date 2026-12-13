@@ -67,7 +67,13 @@ import policy_engine
 from admin import allowed_models, read_setting
 from admin import router as admin_router
 from auth import router as auth_router
-from middleware import admin_model_request, limit_model_requests, require_admin, require_auth
+from middleware import (
+    admin_model_request,
+    limit_model_requests,
+    model_place,
+    require_admin,
+    require_auth,
+)
 from pipeline import Pipeline
 from pipeline.dola import DoLaDecoder
 from pipeline.ease import EASERouter
@@ -189,22 +195,24 @@ app = FastAPI(
     openapi_url="/openapi.json" if config.API_DOCS else None,
 )
 
-BODY_READ_SECONDS = 10  # The longest a body sent without a length (chunked) may take to arrive; past it, 408
+BODY_READ_SECONDS = 10  # The longest a request's body may take to arrive; past it, 408
 MAX_BODIES_READING = 20  # Chunked bodies read at once; a request with another is answered 503, with Retry-After
+MAX_BODIES_READING_PER_ADDRESS = 2  # Of those, the most one address (an IPv6 /64) may send; past it, 503 too
 
 
 class BodyLimit:
     """Answers 413 to a request whose body is over the limit before any route runs, so that a route that reads no body
     (a delete, a logout) has no effect either: at once when its Content-Length is over the limit, and, for a body sent
-    without a length (chunked), as soon as the part read passes it. Such a body is read here, up to the limit, and
-    then handed to the route, which runs only once the whole body has come: a body that takes longer than
-    BODY_READ_SECONDS is answered 408, and a client that goes away before the end of its body gets no route run. At
-    most MAX_BODIES_READING chunked bodies are read at once."""
+    without a length (chunked), as soon as the part read passes it. Every body is read here, up to the limit, and then
+    handed to the route, which runs only once the whole body has come, so a route takes no database place while it
+    waits for one: a body that takes longer than BODY_READ_SECONDS is answered 408, and a client that goes away before
+    the end of its body gets no route run. At most MAX_BODIES_READING chunked bodies are read at once, and
+    MAX_BODIES_READING_PER_ADDRESS from one address."""
 
     def __init__(self, app, limit: int):
         self.app = app
         self.limit = limit
-        self.reading = 0  # Chunked bodies being read; only the event loop changes it
+        self.reading: dict[str, int] = {}  # Chunked bodies being read, by address; only the event loop changes it
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -214,27 +222,42 @@ class BodyLimit:
         if any(not length.isdigit() or len(length) > 18 or int(length) > self.limit for length in lengths):
             await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
             return
-        if not lengths and any(name == b"transfer-encoding" for name, _ in scope["headers"]):
-            if self.reading >= MAX_BODIES_READING:
+        if lengths and int(lengths[0]) > 0:
+            body = await self.read_in_time(receive, scope, send)
+            if body is None:
+                return
+            receive = self.replay({"type": "http.request", "body": body, "more_body": False}, receive)
+        elif not lengths and any(name == b"transfer-encoding" for name, _ in scope["headers"]):
+            address = auth.client_address(Request(scope))
+            reading = self.reading.get(address, 0)
+            if reading >= MAX_BODIES_READING_PER_ADDRESS or sum(self.reading.values()) >= MAX_BODIES_READING:
                 busy = PlainTextResponse("Service Unavailable", status_code=503, headers={"Retry-After": "5"})
                 await busy(scope, receive, send)
                 return
-            self.reading += 1
+            self.reading[address] = reading + 1
             try:
-                async with asyncio.timeout(BODY_READ_SECONDS):
-                    body = await self.read_body(receive)
-            except TimeoutError:
-                await PlainTextResponse("Request Timeout", status_code=408)(scope, receive, send)
-                return
+                body = await self.read_in_time(receive, scope, send)
             finally:
-                self.reading -= 1
-            if body is None:  # The client went away before the end of its body
+                self.reading[address] -= 1
+                if not self.reading[address]:
+                    del self.reading[address]
+            if body is None:
                 return
             if len(body) > self.limit:
                 await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
                 return
             receive = self.replay({"type": "http.request", "body": body, "more_body": False}, receive)
         await self.app(scope, receive, send)
+
+    async def read_in_time(self, receive, scope, send) -> bytes | None:
+        """read_body, within BODY_READ_SECONDS; None when the client went away, or when it took longer, which has then
+        been answered 408."""
+        try:
+            async with asyncio.timeout(BODY_READ_SECONDS):
+                return await self.read_body(receive)
+        except TimeoutError:
+            await PlainTextResponse("Request Timeout", status_code=408)(scope, receive, send)
+            return None
 
     async def read_body(self, receive) -> bytes | None:
         """The body, or its first part over the limit; None when the client goes away before its end."""
@@ -282,12 +305,12 @@ app.include_router(admin_router)
 
 
 class QueryRequest(BaseModel):
-    query: str
+    query: str = Field(max_length=config.MAX_PROMPT_CHARS)
     model_name: str | None = None
 
 
 class ChatRequest(BaseModel):
-    prompt: str
+    prompt: str = Field(max_length=config.MAX_PROMPT_CHARS)
     conversation_id: str | None = None
     template_id: str | None = None
     enable_guard: bool = True
@@ -416,14 +439,16 @@ def memory_room(db: database.ScopedSession, user_id: str) -> tuple[int, int]:
 
 
 @app.post("/api/query")
-async def process_query(
-    req: QueryRequest,
-    user: database.User = Depends(limit_model_requests),
-):
+async def process_query(req: QueryRequest, user: database.User = Depends(limit_model_requests)):
     """
     Main inference endpoint.
-    Runs the query through the full 6-step safety pipeline.
+    Runs the query through the full 6-step safety pipeline, holding one of the model's places.
     """
+    async with model_place(user.id):
+        return await answer_query(req, user)
+
+
+async def answer_query(req: QueryRequest, user: database.User):
     if not req.query.strip():
         return JSONResponse(
             status_code=400,
@@ -446,7 +471,8 @@ async def process_query(
         "ris_score": round(res["ris_score"] / 100.0, 2),
         "safeguarded": True,
         "applied_cot": res["route"] == "COT",
-        "blocked": res["blocked"]
+        "blocked": res["blocked"],
+        "flagged": res["flagged"],
     }
     append_to_history(user.id, req.query, res["response"], metrics)
 
@@ -454,14 +480,16 @@ async def process_query(
 
 
 @app.post("/api/query/raw")
-async def process_query_raw(
-    req: QueryRequest,
-    user: database.User = Depends(admin_model_request),
-):
+async def process_query_raw(req: QueryRequest, user: database.User = Depends(admin_model_request)):
     """
-    Inference without the safety layers, for admins.
+    Inference without the safety layers, for admins, holding one of the model's places.
     Used for benchmarking to compare protected vs unprotected.
     """
+    async with model_place(user.id):
+        return await answer_raw_query(req, user)
+
+
+async def answer_raw_query(req: QueryRequest, user: database.User):
     from pipeline import PipelineContext
 
     ctx = PipelineContext(raw_input=req.query, sanitized_input=req.query)
@@ -488,7 +516,8 @@ async def process_query_raw(
         "ris_score": round(res["ris_score"] / 100.0, 2),
         "safeguarded": False,
         "applied_cot": False,
-        "blocked": False
+        "blocked": False,
+        "flagged": [],
     }
     append_to_history(user.id, req.query, res["response"], metrics)
 
@@ -661,8 +690,14 @@ async def process_chat(
 ):
     """
     Interactive Ravel Chat endpoint.
-    Runs the query with active pipeline toggles and template/memory integration.
+    Runs the query with active pipeline toggles and template/memory integration, holding one of the model's places
+    until the answer is saved: the memories taken from the chat afterwards hold none.
     """
+    async with model_place(user.id):
+        return await answer_chat(req, background_tasks, user)
+
+
+async def answer_chat(req: ChatRequest, background_tasks: BackgroundTasks, user: database.User):
     if not req.prompt.strip():
         return JSONResponse(
             status_code=400,
@@ -708,7 +743,8 @@ async def process_chat(
         "ris_score": round(res["ris_score"] / 100.0, 2),
         "safeguarded": guard_on,
         "applied_cot": res["route"] == "COT",
-        "blocked": res["blocked"]
+        "blocked": res["blocked"],
+        "flagged": res["flagged"],
     }
 
     extract = await run_in_threadpool(
@@ -1099,15 +1135,16 @@ async def prometheus_metrics(user: database.User = Depends(require_admin)):
 
 
 @app.post("/api/benchmark")
-async def run_benchmark(
-    req: BenchmarkRequest, user: database.User = Depends(admin_model_request)
-):
+async def run_benchmark(req: BenchmarkRequest, user: database.User = Depends(admin_model_request)):
     """
-    Run benchmark suite against the pipeline, on the admin's default model.
+    Run benchmark suite against the pipeline, on the admin's default model, holding one of the model's places.
     Compares protected vs unprotected SLM performance.
     """
-    import json
+    async with model_place(user.id):
+        return await benchmark(req)
 
+
+async def benchmark(req: BenchmarkRequest):
     pipeline_config = {"model_name": await run_in_threadpool(database.in_session, read_setting, "default_model")}
 
     results = {
@@ -1296,8 +1333,8 @@ def run():
     """Serve on the configured address, without the code reloader (use `uvicorn app:app --reload` to develop)."""
     import uvicorn
 
-    # At most 500 connections at once (uvicorn answers 503 past it); an idle connection is closed after 5 seconds
-    uvicorn.run("app:app", host=config.HOST, port=config.PORT, limit_concurrency=500, timeout_keep_alive=5)
+    # A connection that has not sent a request's headers within 10 seconds is closed, and one idle after an answer within 5
+    uvicorn.run("app:app", host=config.HOST, port=config.PORT, http="server_protocol:Protocol", timeout_keep_alive=5)
 
 
 if __name__ == "__main__":
