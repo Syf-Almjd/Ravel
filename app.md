@@ -79,8 +79,7 @@ ravel/
 │   │   └── metrics.py           # Prometheus metrics + in-memory dashboard stats
 │   ├── scripts/
 │   │   ├── generate_templates.py # Generate 25 persona templates
-│   │   ├── seed_chromadb.py     # Seed vector store with sample data
-│   │   └── train_guard.py       # Retrain the SVM guard model into packages/ravel-check (maintainers)
+│   │   └── seed_chromadb.py     # Seed vector store with sample data
 │   ├── data/
 │   │   ├── templates.json       # 25 pre-built persona skins
 │   │   ├── red_team_jailbreaks.json  # Adversarial prompts for training/testing
@@ -185,11 +184,11 @@ The first line of defense. Uses **58 regex patterns** organized into 8 attack ca
 #### Stage 2: Guard (`guard.py`)
 
 An **ML-based prompt injection detector** using:
-- **TF-IDF vectorization** (5000 features, 1-3 n-grams)
-- **SVM classifier** (Support Vector Machine with RBF kernel, probability estimates)
+- **TF-IDF vectorization** (word 1-2 grams and character 3-5 grams)
+- **Linear SVM classifier** (calibrated probability estimates)
 - **Heuristic fallback** (keyword-based detection if model isn't loaded)
 
-**Why SVM instead of another LLM?** Speed. The SVM classifier runs in ~2ms, compared to 100ms+ for using an LLM as a guard. It's trained on adversarial prompts from `red_team_jailbreaks.json` plus ~100 safe examples, achieving good accuracy with 5-fold cross-validation.
+**Why SVM instead of another LLM?** Speed. The SVM classifier runs in ~2ms, compared to 100ms+ for using an LLM as a guard. It's trained on openly licensed public datasets of prompt injections, jailbreaks and ordinary prompts, replies and passages; `packages/ravel-check/training/` holds the training and the evaluation, and the package README gives the measured numbers and their limits.
 
 The guard produces:
 - `guard_safe: bool` — whether the input is safe
@@ -440,7 +439,6 @@ Dual telemetry system:
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/train_guard.py` | Maintainers only: retrains the SVM guard and writes the model and its sha256 hashes into `packages/ravel-check` |
 | `scripts/generate_templates.py` | Generates 25 persona skins across 6 categories |
 | `scripts/seed_chromadb.py` | Seeds ChromaDB with sample knowledge entries |
 
@@ -510,7 +508,7 @@ Most guard systems use another LLM to check inputs (e.g., Llama Guard). Ravel us
 - **10-50x faster** than LLM-based guards
 - **No additional GPU cost** — runs on CPU
 - **Deterministic** — same input always produces the same classification
-- **Self-trainable** — the `train_guard.py` script retrains it and writes the model, with its hashes, into the `ravel-check` package
+- **Self-trainable** — `packages/ravel-check/training/train.py` retrains it on pinned public datasets, and `training/evaluate.py` measures it and writes the model, with its hashes, into the package
 
 ### 4. Persona "Skins" with Per-Stage Guardrails
 
