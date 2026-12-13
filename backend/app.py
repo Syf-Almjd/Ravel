@@ -193,6 +193,7 @@ app = FastAPI(
 
 BODY_READ_SECONDS = 10  # The longest a body sent without a length (chunked) may take to arrive; past it, 408
 MAX_BODIES_READING = 20  # Chunked bodies read at once; a request with another is answered 503, with Retry-After
+MAX_BODIES_READING_PER_ADDRESS = 2  # Of those, the most one address (an IPv6 /64) may send; past it, 503 too
 
 
 class BodyLimit:
@@ -201,12 +202,12 @@ class BodyLimit:
     without a length (chunked), as soon as the part read passes it. Such a body is read here, up to the limit, and
     then handed to the route, which runs only once the whole body has come: a body that takes longer than
     BODY_READ_SECONDS is answered 408, and a client that goes away before the end of its body gets no route run. At
-    most MAX_BODIES_READING chunked bodies are read at once."""
+    most MAX_BODIES_READING chunked bodies are read at once, and MAX_BODIES_READING_PER_ADDRESS from one address."""
 
     def __init__(self, app, limit: int):
         self.app = app
         self.limit = limit
-        self.reading = 0  # Chunked bodies being read; only the event loop changes it
+        self.reading: dict[str, int] = {}  # Chunked bodies being read, by address; only the event loop changes it
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -217,11 +218,13 @@ class BodyLimit:
             await PlainTextResponse("Content Too Large", status_code=413)(scope, receive, send)
             return
         if not lengths and any(name == b"transfer-encoding" for name, _ in scope["headers"]):
-            if self.reading >= MAX_BODIES_READING:
+            address = auth.client_address(Request(scope))
+            reading = self.reading.get(address, 0)
+            if reading >= MAX_BODIES_READING_PER_ADDRESS or sum(self.reading.values()) >= MAX_BODIES_READING:
                 busy = PlainTextResponse("Service Unavailable", status_code=503, headers={"Retry-After": "5"})
                 await busy(scope, receive, send)
                 return
-            self.reading += 1
+            self.reading[address] = reading + 1
             try:
                 async with asyncio.timeout(BODY_READ_SECONDS):
                     body = await self.read_body(receive)
@@ -229,7 +232,9 @@ class BodyLimit:
                 await PlainTextResponse("Request Timeout", status_code=408)(scope, receive, send)
                 return
             finally:
-                self.reading -= 1
+                self.reading[address] -= 1
+                if not self.reading[address]:
+                    del self.reading[address]
             if body is None:  # The client went away before the end of its body
                 return
             if len(body) > self.limit:
