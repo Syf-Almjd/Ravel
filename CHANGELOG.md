@@ -8,7 +8,7 @@ The changes to the Ravel platform: the server (`backend/`) and the web app (`fro
 - The security policy holds only the thresholds the server applies. Saving a policy with any other setting is refused, naming those settings; a policy file that has them still has its thresholds applied at startup, with a warning.
 - Queries and chats no longer report a time to first token, which was never measured. The query request has no `bypass_guard` field; `/api/query/raw`, for admins, asks the model without the safety layers.
 - The settings page no longer has API keys or team invitations, which were made in the browser and never reached the server. The dashboard's threat map is labelled as a demo with made-up events.
-- The README describes each pipeline stage as the code runs it and states no latency figures; the docs page installs `ravel-security`, the published checks.
+- The README describes each pipeline stage as the code runs it and states no latency figures; the docs page shows `ravel-security`, the checks as a library, with its install from GitHub until its first release on PyPI and npm.
 - The root project is `ravel-platform` 2.0.0, the server's version, and SECURITY.md supports 2.x.
 
 ### Operations (#13)
