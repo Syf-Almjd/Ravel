@@ -26,6 +26,8 @@ class PipelineContext:
     guard_confidence: float = 1.0     # How confident is the guard? (0-1)
     guard_method: str = ""            # Which detection method was used? ("svm", "heuristic", etc.)
     guard_blocked: bool = False       # Was this request blocked?
+    flagged: list = field(default_factory=list)  # Codes of the Ravel findings that flag without blocking, e.g.
+                                                 # passage_instruction: the request goes on, and they are reported
 
     # ── EASE results ─────────────────────────────────────────
     ease_route: str = "DIRECT"        # How should we handle this query? DIRECT | COT | BORDERLINE
@@ -71,6 +73,7 @@ class PipelineContext:
             "fact_cards_used": len(self.fact_cards),
             "dola_risk": round(self.dola_risk, 3),
             "guard_confidence": round(self.guard_confidence, 3),
+            "flagged": list(self.flagged),
             "pipeline_trace": {
                 "stages_executed": self.stages_executed,
                 "stage_latencies_ms": {

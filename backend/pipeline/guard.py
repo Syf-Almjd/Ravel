@@ -29,7 +29,7 @@ from ravel import check
 from ravel import guard as ravel_guard
 
 from pipeline import PipelineContext
-from pipeline.sanitizer import in_worker, server_policy
+from pipeline.sanitizer import in_worker, note_flags, server_policy
 
 
 class Guard:
@@ -56,6 +56,7 @@ class Guard:
         # input, which check() cleans itself, so a word written with invisible characters in place
         # of spaces is seen both ways, as in the Sanitizer stage.
         verdict = await in_worker(check, ctx.raw_input, replace(server_policy(), sanitizer=False))
+        note_flags(ctx, verdict)
 
         # Tier 1: the keyword blocklist (catches obvious attacks instantly)
         if any(finding.stage == "blocklist" and finding.blocks for finding in verdict.reasons):

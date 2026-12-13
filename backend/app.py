@@ -471,7 +471,8 @@ async def answer_query(req: QueryRequest, user: database.User):
         "ris_score": round(res["ris_score"] / 100.0, 2),
         "safeguarded": True,
         "applied_cot": res["route"] == "COT",
-        "blocked": res["blocked"]
+        "blocked": res["blocked"],
+        "flagged": res["flagged"],
     }
     append_to_history(user.id, req.query, res["response"], metrics)
 
@@ -515,7 +516,8 @@ async def answer_raw_query(req: QueryRequest, user: database.User):
         "ris_score": round(res["ris_score"] / 100.0, 2),
         "safeguarded": False,
         "applied_cot": False,
-        "blocked": False
+        "blocked": False,
+        "flagged": [],
     }
     append_to_history(user.id, req.query, res["response"], metrics)
 
@@ -741,7 +743,8 @@ async def answer_chat(req: ChatRequest, background_tasks: BackgroundTasks, user:
         "ris_score": round(res["ris_score"] / 100.0, 2),
         "safeguarded": guard_on,
         "applied_cot": res["route"] == "COT",
-        "blocked": res["blocked"]
+        "blocked": res["blocked"],
+        "flagged": res["flagged"],
     }
 
     extract = await run_in_threadpool(
