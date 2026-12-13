@@ -44,6 +44,10 @@ MODEL_MAX_TOKENS = 2048   # Max length of the model's response
 # Limits to prevent abuse — if someone sends a huge input, we reject it.
 MAX_INPUT_TOKENS = 4096   # Max tokens a user can send in one message
 MAX_INPUT_BYTES = 16_384  # Max size in bytes (16 KB) for the raw input
+# The longest prompt a query or a chat takes, in characters; a longer one is answered 422 before it is checked.
+# The checks of a prompt this long take a fraction of a second; those of 1 MB, several seconds.
+MAX_PROMPT_CHARS = 65_536
+CHECKS_AT_ONCE = 4  # Ravel checks of prompts run in worker threads, at most this many at once; the others wait
 
 # ─── GUARD-SLM (Step 2) ─────────────────────────────────────
 # The Guard is an ML model that checks if input looks like a prompt injection.
