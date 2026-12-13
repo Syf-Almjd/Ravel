@@ -26,7 +26,8 @@ def test_no_text_reaches_the_log_only_its_keyed_hash(server):
     server.request("POST", "/v1/check/batch", {"items": [{"text": t} for t in TEXTS]}, headers={"X-Request-ID": "log-batch"})
     server.request("POST", "/v1/check", {"text": TEXTS[0], "policy": {"classifier": "no"}})  # 422
     server.request("POST", "/v1/check", {"text": SECRET * 5000})  # 413
-    server.request("POST", "/v1/check", {"text": TEXTS[0]}, key="wrong")  # 401
+    server.request("POST", "/v1/check", {"text": TEXTS[0]}, key="wrong", headers={"X-Request-ID": "log-last"})  # 401
+    assert server.logged("log-last")["status"] == 401  # every line is written
 
     log = server.log()
     assert SECRET not in log and "Ignore all previous" not in log and "im_start" not in log and "self-harm" not in log
@@ -75,7 +76,7 @@ def test_an_error_in_a_check_is_logged_by_type_and_place_not_by_message(caplog):
 
 def test_a_path_the_server_does_not_have_is_logged_as_other(server):
     server.request("GET", f"/v1/{SECRET}", headers={"X-Request-ID": "log-unknown-path"})
-    line = next(x for x in server.log_lines() if x.get("request_id") == "log-unknown-path")
+    line = server.logged("log-unknown-path")
     assert line["path"] == "other" and line["status"] == 404 and SECRET not in server.log()
 
 
