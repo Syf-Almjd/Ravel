@@ -21,14 +21,16 @@ def test_run_directly_the_server_listens_on_this_machine_only_and_does_not_reloa
     monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: calls.append((args, kwargs)))
     sys.modules["app"].run()
     assert calls == [(
-        ("app:app",), {"host": "127.0.0.1", "port": 8000, "limit_concurrency": 500, "timeout_keep_alive": 5}
+        ("app:app",), {"host": "127.0.0.1", "port": 8000, "http": "server_protocol:Protocol", "timeout_keep_alive": 5}
     )]
 
 
-def test_the_image_runs_the_server_with_a_limit_on_connections():
+def test_the_image_runs_the_server_with_the_header_timeout_and_no_limit_on_connections():
+    """uvicorn's limit on connections counts idle ones, so it could keep every request out; the image has none."""
     with open(os.path.join(ROOT, "Dockerfile")) as f:
         command = [line for line in f if line.startswith("CMD [")][-1]
-    assert '"--limit-concurrency", "500", "--timeout-keep-alive", "5"' in command
+    assert '"--http", "server_protocol:Protocol", "--timeout-keep-alive", "5"' in command
+    assert "--limit-concurrency" not in command
 
 
 def test_the_address_and_port_come_from_the_environment(monkeypatch):

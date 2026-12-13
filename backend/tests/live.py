@@ -27,6 +27,17 @@ BACKEND = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 PASSWORD = "a-long-passphrase"
 
 
+def image_command() -> list[str]:
+    """The uvicorn command the Docker image runs, without its address and port, so that the tests serve the way the
+    image does."""
+    with open(os.path.join(BACKEND, "..", "Dockerfile")) as f:
+        command = json.loads([line for line in f if line.startswith("CMD [")][-1][len("CMD "):])
+    for option in ("--host", "--port"):
+        at = command.index(option)
+        del command[at:at + 2]
+    return command[1:]  # Without "uvicorn"
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -116,7 +127,7 @@ def live_server(
     for name in ("RAVEL_ADMIN_EMAIL", "RAVEL_ADMIN_PASSWORD", "RAVEL_MAX_BODY_BYTES"):
         env.pop(name, None)
     process = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
+        [sys.executable, "-m", "uvicorn", *image_command(), "--host", "127.0.0.1", "--port", str(port)],
         cwd=backend, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     base = f"http://127.0.0.1:{port}"

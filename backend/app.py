@@ -1342,8 +1342,8 @@ def run():
     """Serve on the configured address, without the code reloader (use `uvicorn app:app --reload` to develop)."""
     import uvicorn
 
-    # At most 500 connections at once (uvicorn answers 503 past it); an idle connection is closed after 5 seconds
-    uvicorn.run("app:app", host=config.HOST, port=config.PORT, limit_concurrency=500, timeout_keep_alive=5)
+    # A connection that has not sent a request's headers within 10 seconds is closed, and one idle after an answer within 5
+    uvicorn.run("app:app", host=config.HOST, port=config.PORT, http="server_protocol:Protocol", timeout_keep_alive=5)
 
 
 if __name__ == "__main__":
