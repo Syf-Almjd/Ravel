@@ -8,7 +8,7 @@ One tag, `vX.Y.Z`, releases everything. The `Release` workflow (`.github/workflo
    - neither npm, PyPI nor ghcr.io has this version yet;
    - the Python package builds, `twine check --strict` passes, and the wheel's tests pass;
    - the npm package builds and passes its tests, and `npm publish --dry-run` accepts it.
-2. **image-test**: builds the server image and runs it (`.github/workflows/engine-image.yml`, the same check every pull request gets), `docker stop` included.
+2. **image-test**: builds the server image and runs it with the steps of `.github/workflows/engine-image.yml`, the same check every pull request gets, `docker stop` included. A test in `.github/scripts` keeps the two copies of the steps the same.
 3. **npm**: publishes the TypeScript client, with provenance.
 4. **pypi**: publishes the Python package, with Trusted Publishing.
 5. **image**: builds the image for amd64 and arm64 and pushes it to `ghcr.io/syf-almjd/ravel-security` as `X.Y.Z`, `X.Y` and `latest`, with provenance and an SBOM. Only this job can write packages.
