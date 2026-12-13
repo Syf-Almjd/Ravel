@@ -51,10 +51,47 @@ def test_the_check_covers_every_method_and_attribute_the_subclass_takes_from_uvi
     assert set(re.findall(r"\bself\.(\w+)", source)) - own == set(uvicorn_check.ATTRIBUTES)
 
 
-def test_the_package_requires_a_uvicorn_below_1_and_the_message_gives_the_same_range():
+def test_the_package_requires_the_uvicorn_range_the_start_up_check_supports():
+    """Below 1, and without 0.43 and 0.44: on those two a request still sending its body when the server stops is
+    answered a plain-text 500, not the JSON 503 shutting_down."""
     (requirement,) = [r for r in metadata.requires("ravel-security") if r.startswith("uvicorn")]
     specifiers = requirement.split(";")[0].removeprefix("uvicorn").strip()
-    assert set(specifiers.split(",")) == {">=0.30.0", "<1"} == set(uvicorn_check.SUPPORTED.split(","))
+    expected = {">=0.30.0", "!=0.43.*", "!=0.44.*", "<1"}
+    assert set(specifiers.split(",")) == expected == set(uvicorn_check.SUPPORTED.split(","))
+
+
+@pytest.mark.parametrize("version, supported", [
+    ("0.30.0", True), ("0.42.0", True), ("0.45.0", True), ("0.56.0", True), ("0.99.0", True), ("0.30", True),
+    ("0.29.0", False), ("0.23.2", False), ("0.43.0", False), ("0.43.1", False), ("0.44", False), ("0.44.0", False),
+    ("1.0.0", False), ("1", False), ("2.1.0", False), ("", False), ("unknown", False),
+])
+def test_a_uvicorn_version_is_supported_only_inside_the_range(version, supported):
+    assert uvicorn_check.supported(version) is supported
+
+
+@pytest.mark.parametrize("version", ["0.30.0", "0.45.0", "0.56.0"])
+def test_a_uvicorn_inside_the_range_with_every_part_passes_the_check(monkeypatch, version):
+    monkeypatch.setattr(uvicorn, "__version__", version)
+    assert uvicorn_check.problem() is None
+
+
+def serve_error(monkeypatch, capsys) -> str:
+    """What `ravel-security serve` writes to stderr when it refuses to start; it must not start."""
+    monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: pytest.fail("the server started"))
+    for name in [name for name in os.environ if name.startswith("RAVEL_")]:
+        monkeypatch.delenv(name)
+    assert cli.main(["serve"]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and out.err.count("\n") == 1 and "Traceback" not in out.err
+    return out.err
+
+
+@pytest.mark.parametrize("version", ["0.44.0", "0.43.0", "0.23.2", "1.0.0"])
+def test_serve_refuses_a_uvicorn_outside_the_range_naming_the_version_and_the_range(monkeypatch, capsys, version):
+    monkeypatch.setattr(uvicorn, "__version__", version)
+    error = serve_error(monkeypatch, capsys)
+    assert error.startswith(f"ravel-security serve: uvicorn {version} is outside the range ravel-security ")
+    assert error.endswith(f'Install a supported uvicorn: "uvicorn{uvicorn_check.SUPPORTED}".\n')
 
 
 @pytest.mark.parametrize("method", ["shutdown", "connection_lost"])  # asyncio's own connection_lost does not count
@@ -97,14 +134,10 @@ def test_an_attribute_uvicorn_no_longer_sets_is_named(monkeypatch):
 
 def test_serve_stops_before_it_listens_and_names_what_is_missing_and_the_uvicorn_version(monkeypatch, capsys):
     monkeypatch.delattr(h11_impl.H11Protocol, "shutdown")
-    monkeypatch.setattr(uvicorn, "__version__", "0.99.0")
-    monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: pytest.fail("the server started"))
-    for name in [name for name in os.environ if name.startswith("RAVEL_")]:
-        monkeypatch.delenv(name)
-    assert cli.main(["serve"]) == 2
-    error = capsys.readouterr().err
+    monkeypatch.setattr(uvicorn, "__version__", "0.99.0")  # inside the range
+    error = serve_error(monkeypatch, capsys)
     assert error.startswith(f"ravel-security serve: uvicorn 0.99.0 has no {PROTOCOL}.shutdown(),")
-    assert f"uvicorn{uvicorn_check.SUPPORTED}" in error and "Traceback" not in error
+    assert f'Install another supported uvicorn: "uvicorn{uvicorn_check.SUPPORTED}"' in error
 
 
 def test_without_uvicorns_source_the_methods_are_still_checked(monkeypatch):

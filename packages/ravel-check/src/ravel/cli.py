@@ -74,8 +74,8 @@ def _serve(args: argparse.Namespace) -> int:
         return 2
     from .server import uvicorn_check
 
-    if gone := uvicorn_check.missing():  # before anything is configured or loaded
-        print(f"ravel-security serve: {uvicorn_check.message(gone)}", file=sys.stderr)
+    if problem := uvicorn_check.problem():  # before anything is configured or loaded
+        print(f"ravel-security serve: {problem}", file=sys.stderr)
         return 2
     import logging.config
 
