@@ -6,8 +6,10 @@ Ravel actively maintains and provides security updates for the following version
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 1.x     | :white_check_mark: |
-| < 1.0   | :x:                |
+| 2.x     | :white_check_mark: |
+| < 2.0   | :x:                |
+
+The version is the one the server reports (`version` in `backend/app.py`, shown at `/openapi.json` when the API docs are on).
 
 ## Reporting a Vulnerability
 
@@ -16,7 +18,7 @@ The Ravel core team takes the security of AI workflows and LLM agent gateways ex
 ### How to Report
 
 1. **GitHub Private Vulnerability Reporting**:
-   - Navigate to the **Security** tab of the [ravel_llm_security repository](https://github.com/Syf-Almjd/ravel_llm_security).
+   - Navigate to the **Security** tab of the [Ravel repository](https://github.com/Syf-Almjd/Ravel).
    - Click on **Report a vulnerability** to open a confidential advisory.
 2. **Email**:
    - Alternatively, submit details to `security@ravel.dev` with the subject tag `[VULNERABILITY REPORT]`.

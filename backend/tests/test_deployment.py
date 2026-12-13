@@ -105,3 +105,17 @@ def test_an_optional_setting_reaches_the_app_only_when_it_is_set(name):
     """Named without a value, compose passes the variable when it is set and leaves it out when it is not,
     so an unset value never reaches the server as an empty string."""
     assert name in compose()["ravel"]["environment"]
+
+
+def test_the_platform_the_security_policy_and_the_server_name_the_same_version():
+    import tomllib
+
+    with open(os.path.join(ROOT, "pyproject.toml"), "rb") as f:
+        project = tomllib.load(f)["project"]
+    version = sys.modules["app"].app.version
+    assert (project["name"], project["version"]) == ("ravel-platform", version)
+    with open(os.path.join(ROOT, "SECURITY.md")) as f:
+        supported = f.read()
+    major = version.split(".")[0]
+    assert f"| {major}.x     | :white_check_mark: |" in supported
+    assert f"| < {major}.0   | :x:                |" in supported

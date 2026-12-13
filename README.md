@@ -1,16 +1,16 @@
 # Ravel: Enterprise Zero-Trust Security Gateway for LLM Agents
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![CI](https://github.com/Syf-Almjd/ravel_llm_security/actions/workflows/ci.yml/badge.svg)](https://github.com/Syf-Almjd/ravel_llm_security/actions/workflows/ci.yml)
+[![CI](https://github.com/Syf-Almjd/Ravel/actions/workflows/ci.yml/badge.svg)](https://github.com/Syf-Almjd/Ravel/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![Nuxt 3 / Vue 3](https://img.shields.io/badge/frontend-Nuxt%203%20%7C%20Vue%203-00DC82.svg)](https://nuxt.com/)
+[![Nuxt 4 / Vue 3](https://img.shields.io/badge/frontend-Nuxt%204%20%7C%20Vue%203-00DC82.svg)](https://nuxt.com/)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
 > **Protect agents, tools, memory, RAG, and execution workflows — without sacrificing Small Language Model (SLM) latency.**
 
 Ravel is an enterprise-grade runtime security platform designed specifically to safeguard autonomous AI agents and Small Language Models (SLMs). Traditional AI guardrails rely on secondary LLMs (LLM-as-a-judge) that introduce 200–500ms of latency, wiping out the speed advantage of SLMs. 
 
-Ravel solves this through **Selective Compute Defense-in-Depth**: an ultra-fast, multi-stage pipeline that applies sub-millisecond heuristics and calibrated machine learning classifiers, conditionally invoking deep reasoning (Chain-of-Thought) and contrastive layer decoding (DoLa) only when risk or query complexity demands it.
+Ravel takes another approach, **Selective Compute Defense-in-Depth**: a multi-stage pipeline of heuristics and a calibrated classifier that runs before the model, asks the model to reason step by step (Chain-of-Thought) only when a query looks complex, and scores the answer afterwards.
 
 ---
 
@@ -18,38 +18,40 @@ Ravel solves this through **Selective Compute Defense-in-Depth**: an ultra-fast,
 
 ```mermaid
 flowchart LR
-    A[User Query] --> B[Sanitizer <1ms]
-    B --> C[GUARD-SLM <5ms]
+    A[User Query] --> B[Sanitizer]
+    B --> C[GUARD-SLM]
     C -->|Blocked| Z[Deflected Response]
-    C -->|Safe| D[EASE Router <2ms]
-    D -->|Direct / CoT| E[D-RAG Retrieval <15ms]
+    C -->|Safe| D[EASE Router]
+    D -->|Direct / CoT| E[D-RAG Retrieval]
     E --> F[SLM Inference]
-    F --> G[DoLa Contrasting <3ms]
-    G --> H[RIS Validation <3ms]
-    H --> I[Verified Output]
+    F --> G[DoLa check]
+    G --> H[RIS score]
+    H --> I[Scored Output]
 ```
 
 ### Defense-in-Depth Pipeline Layers
 
-| Stage | Component | Technical Mechanism | Latency SLA |
-|---|---|---|---|
-| **1** | **Sanitizer** | Strips zero-width Unicode characters, normalizes Cyrillic/Greek homoglyphs, defuses hidden markdown payloads. | `< 1 ms` |
-| **2** | **GUARD-SLM** | Calibrated Linear Support Vector Classifier (`LinearSVC` + `CalibratedClassifierCV`) on TF-IDF features with exact keyword blocklisting. | `< 5 ms` |
-| **3** | **EASE Router** | Entropy-Aware Selective Execution routing benign/simple queries directly and complex reasoning queries to Chain-of-Thought (CoT). | `< 2 ms` |
-| **4** | **D-RAG** | Distilled Retrieval-Augmented Generation with semantic relevance thresholding against ChromaDB vector embeddings. | `< 15 ms` |
-| **5** | **Inference Engine** | Low-latency local or remote inference loop (Ollama, vLLM, or custom endpoint). | Model dependent |
-| **6** | **DoLa Decoder** | Decoding by Contrasting Layers — contrasts mature vs. intermediate layers to reduce factual hallucinations. | `< 3 ms` |
-| **7** | **RIS Evaluator** | Reasoning Integrity Score computing semantic entailment, constraint fulfillment, and factuality (0.00–1.00). | `< 3 ms` |
+| Stage | Component | What it does |
+|---|---|---|
+| **1** | **Sanitizer** | Removes invisible (zero-width) characters, reads nine look-alike letters (six Cyrillic, three fullwidth) as English ones, finds known injection phrases and chat-template markers, and checks the input's size. |
+| **2** | **GUARD-SLM** | A keyword blocklist, then a calibrated linear SVM (`LinearSVC` + `CalibratedClassifierCV`) on TF-IDF features. |
+| **3** | **EASE Router** | Scores how complex a query looks (its length, questions, conditions, steps and clauses) and sends it to the model directly or with a Chain-of-Thought (CoT) prompt. |
+| **4** | **D-RAG** | Adds the fact cards from ChromaDB whose relevance to the query passes a threshold to the prompt. |
+| **5** | **Inference Engine** | The model's answer, from the Ollama server the deployment names. |
+| **6** | **DoLa check** | Named after Decoding by Contrasting Layers, but it does not contrast the model's layers. After the answer is generated, it counts the words that look uncertain (hedging words, numbers, long words), as Ollama returns no per-token probabilities, and flags the answer when too many are. |
+| **7** | **RIS score** | The Response Integrity Score, 0.00 to 1.00: the guard's verdict, the overlap of the answer's words with the fact cards, the DoLa check and the answer's length, weighted. It is a heuristic score, not a check of meaning. |
+
+Each stage's time is measured for every request and returned in `pipeline_trace.stage_latencies_ms`; this README states no figures for it.
 
 ---
 
 ## ✨ Enterprise Features
 
-- **Long-Term Agent Memory Bank**: Semantic vector memory with intra-batch deduplication, importance weighting (0.0–1.0), and portable Markdown export/import.
+- **Long-Term Agent Memory Bank**: Each account's memories, kept in the database and put into prompts by importance (0.0–1.0) and recency, with duplicates skipped and Markdown export/import.
 - **Enterprise RBAC & Auth**: Secure JWT-based authentication with cryptographic JTI session tracking, user roles (`admin` vs. `user`), and zero-trust instant session revocation.
-- **Dynamic Policy Hot-Reloading**: YAML-driven security policies (`policies/default.yaml`) hot-reloaded at runtime without container restarts.
-- **Real-Time Telemetry & Observability**: Integrated Prometheus metrics endpoint (`/metrics`) and live forensic transaction inspector tracking end-to-end RTT, TTFT, and threat deflection stats.
-- **Modern Nuxt 3 SPA**: Reactive glassmorphism dashboard with threat analytics maps, dynamic canvas latency charts, persona templates, and security logs.
+- **Dynamic Policy Hot-Reloading**: A YAML security policy (`security_policy.yaml` in the data directory) whose thresholds are applied as soon as an admin saves it, without a restart. A setting the server does not apply is refused.
+- **Telemetry**: Prometheus metrics (`/api/metrics/prometheus`, for admins) and a request history with each stage's time, the end-to-end time and whether the request was blocked.
+- **Nuxt 4 single-page app**: A dashboard with latency charts and the request history, chat, persona templates, memories and security logs. The dashboard's threat map is a demo with made-up events, and says so.
 
 ---
 
@@ -121,8 +123,8 @@ For operators:
 #### 2. Backend Setup
 ```bash
 # Clone the repository
-git clone https://github.com/Syf-Almjd/ravel_llm_security.git
-cd ravel_llm_security
+git clone https://github.com/Syf-Almjd/Ravel.git
+cd Ravel
 
 # Create and activate virtual environment
 python3.11 -m venv .venv
@@ -157,7 +159,7 @@ npm run generate
 
 ## 🧪 Testing & Code Quality
 
-Ravel maintains 100% passing automated test coverage across authentication, memory persistence, pipeline components, and REST endpoints:
+Automated tests cover authentication, memory persistence, the pipeline's stages and the REST endpoints; CI runs them on every pull request:
 
 ```bash
 # Run backend test suite (isolated SQLite fixtures)
