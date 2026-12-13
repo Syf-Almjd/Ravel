@@ -4,7 +4,9 @@
 #   from backend/:             pip install -r requirements.txt ../packages/ravel-check
 # 0.164.0 is the first release with max_body_size, the server's request body limit
 fastapi>=0.164.0
-uvicorn>=0.30.0
+# 0.36.0 is the first release that takes a protocol class (--http server_protocol:Protocol); the protocol uses
+# uvicorn's internals, so the next major release is left out until it is tested
+uvicorn>=0.36.0,<1
 langchain>=0.3.0
 langchain-community>=0.3.0
 langchain-chroma>=0.2.0

@@ -107,3 +107,17 @@ def test_an_optional_setting_reaches_the_app_only_when_it_is_set(name):
     """Named without a value, compose passes the variable when it is set and leaves it out when it is not,
     so an unset value never reaches the server as an empty string."""
     assert name in compose()["ravel"]["environment"]
+
+
+def test_the_server_needs_a_uvicorn_that_loads_its_protocol_and_has_the_internals_it_uses():
+    with open(os.path.join(ROOT, "backend", "requirements.txt")) as f:
+        uvicorn = [line.strip() for line in f if line.startswith("uvicorn")]
+    assert uvicorn == ["uvicorn>=0.36.0,<1"]
+
+
+def test_ci_tests_the_backend_on_the_oldest_dependencies_it_allows():
+    with open(os.path.join(ROOT, ".github", "workflows", "ci.yml")) as f:
+        steps = yaml.safe_load(f)["jobs"]["backend-oldest"]["steps"]
+    runs = [step.get("run", "") for step in steps]
+    assert any("--resolution lowest-direct -r backend/requirements.txt ./packages/ravel-check" in run for run in runs)
+    assert any("pytest backend/tests/" in run for run in runs)
