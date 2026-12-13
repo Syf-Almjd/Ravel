@@ -33,7 +33,7 @@ def test_a_body_that_stops_arriving_is_answered_408_and_the_connection_closed(qu
     assert r.json["error"]["code"] == "body_timeout" and r.json["error"]["request_id"] == r.headers["x-request-id"]
     assert closed_within(sock, 2)
     assert quick.request("POST", "/v1/check", {"text": "hello"}).status == 200  # and it serves on
-    line = [x for x in quick.log_lines() if x.get("request_id") == r.headers["x-request-id"]][0]
+    line = quick.logged(r.headers["x-request-id"])
     assert line["status"] == 408 and "hel" not in json.dumps(line)
 
 
@@ -125,13 +125,8 @@ def test_a_client_that_goes_away_mid_body_is_logged_and_nothing_is_checked(quick
     sock = open_request(quick.port, length=1000, sent=b'{"text": "a', headers={"X-Request-ID": "gone-mid-body"})
     time.sleep(0.1)
     sock.close()
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        lines = [x for x in quick.log_lines() if x.get("request_id") == "gone-mid-body"]
-        if lines:
-            break
-        time.sleep(0.05)
-    assert lines[0]["status"] == 0 and lines[0]["disconnected"] is True and "text_sha" not in lines[0]
+    line = quick.logged("gone-mid-body")
+    assert line["status"] == 0 and line["disconnected"] is True and "text_sha" not in line
 
 
 def test_a_websocket_upgrade_is_answered_as_plain_http(quick):

@@ -132,6 +132,16 @@ class Live:
     def log_lines(self) -> list[dict]:
         return [json.loads(line) for line in self.log().splitlines() if line.strip()]
 
+    def logged(self, request_id: str, timeout: float = 5) -> dict:
+        """The request's log line. The server writes it just after the answer, so a client can read the answer first."""
+        deadline = time.monotonic() + timeout
+        while True:
+            lines = [x for x in self.log_lines() if x.get("event") == "request" and x.get("request_id") == request_id]
+            if lines or time.monotonic() > deadline:
+                assert lines, f"no log line for request {request_id}"
+                return lines[0]
+            time.sleep(0.02)
+
     def stop(self) -> None:
         if self.process.poll() is None:
             self.process.terminate()
