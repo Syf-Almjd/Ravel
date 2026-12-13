@@ -12,6 +12,7 @@ from live_server import KEY, HeldCheck, InProcess, open_request, read_reply
 from ravel.server import serving
 from ravel.server.app import create_app
 from ravel.server.gate import Gate
+from ravel.server.pool import CheckPool, CheckTimeout, ShuttingDown
 from ravel.server.settings import Settings
 
 
@@ -217,3 +218,77 @@ def test_a_request_the_server_cancels_as_it_stops_is_answered_503_and_its_connec
     asyncio.run(Gate(cancelled, Settings())(scope, receive, send))
     assert sent[0]["status"] == 503 and (b"connection", b"close") in sent[0]["headers"]
     assert json.loads(sent[1]["body"])["error"]["code"] == "shutting_down"
+
+
+def stop_time(gate: Gate, while_running) -> float:
+    """Start the app's lifespan, call while_running(gate) once it has started, then stop it: the seconds the stop took."""
+    async def main() -> float:
+        inbox: asyncio.Queue = asyncio.Queue()
+        sent = []
+
+        async def send(message):
+            sent.append(message["type"])
+
+        lifespan = asyncio.create_task(gate({"type": "lifespan", "asgi": {"version": "3.0"}, "state": {}}, inbox.get,
+                                            send))
+        await inbox.put({"type": "lifespan.startup"})
+        for _ in range(3000):
+            if sent:
+                break
+            await asyncio.sleep(0.01)
+        assert sent == ["lifespan.startup.complete"]
+        while_running(gate)
+        started = time.monotonic()
+        await inbox.put({"type": "lifespan.shutdown"})
+        await asyncio.wait_for(lifespan, 10)
+        assert sent[-1] == "lifespan.shutdown.complete"
+        return time.monotonic() - started
+
+    return asyncio.run(main())
+
+
+def test_the_stop_waits_for_the_requests_still_writing_their_503():
+    def answered_soon(gate):  # a request uvicorn has just cancelled, writing its 503 for 0.3 s
+        gate.open_requests += 1
+        asyncio.get_running_loop().call_later(0.3, lambda: setattr(gate, "open_requests", gate.open_requests - 1))
+
+    assert 0.25 < stop_time(create_app(Settings(api_key=KEY)), answered_soon) < 0.9
+
+
+def test_the_stop_waits_one_second_at_most():
+    def never_answered(gate):
+        gate.open_requests += 1
+
+    assert 0.9 < stop_time(create_app(Settings(api_key=KEY)), never_answered) < 2.5
+
+
+def test_the_pool_forgets_each_check_once_it_is_done():
+    """Whatever the end of a check (an answer, an error, the time limit, cancelled in the queue), the pool lets it go:
+    nothing of it is held for the life of the server."""
+    def fail():
+        raise ValueError("no")
+
+    async def main():
+        pool = CheckPool(threads=1, max_queue=4, timeout=5)
+        assert await pool.run(lambda: 1) == 1
+        with pytest.raises(ValueError):
+            await pool.run(fail)
+        go = threading.Event()
+        pool.timeout = 0.1
+        with pytest.raises(CheckTimeout):
+            await pool.run(lambda: go.wait(5))
+        pool.timeout = 5
+        queued = asyncio.ensure_future(pool.run(lambda: 2))  # behind the check that timed out, still running
+        await asyncio.sleep(0.05)
+        pool.stop()
+        with pytest.raises(ShuttingDown):
+            await queued
+        go.set()
+        for _ in range(500):
+            if pool.held == 0 and not pool._waiting:
+                break
+            await asyncio.sleep(0.01)
+        assert pool.held == 0 and pool._waiting == set()
+        pool.shutdown()
+
+    asyncio.run(main())
