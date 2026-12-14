@@ -194,7 +194,7 @@ CI runs the tests on every pull request.
 
 ## Project status and honesty notes
 
-Ravel is a research-grade platform under active development. The README and docs describe what the code does, and they say where it does less than its stage names suggest (for example, the DoLa check is a heuristic, and `ravel-security` is explicitly *not* a complete defence against prompt injection). [app.md](app.md) is the original design document; parts of it describe plans that were not built. What changed, and in which pull request, is in [CHANGELOG.md](CHANGELOG.md).
+Ravel is an actively developed platform (server version 2.x). The README and docs describe what the code does, and they say where it does less than its stage names suggest (for example, the DoLa check is a heuristic, and `ravel-security` is explicitly *not* a complete defence against prompt injection). [app.md](app.md) is the original design document; parts of it describe plans that were not built. What changed, and in which pull request, is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Security
 
