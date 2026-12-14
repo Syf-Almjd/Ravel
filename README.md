@@ -208,6 +208,13 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code 
 
 [MIT](LICENSE)
 
+## More projects
+
+- [agentic-clean-coded](https://github.com/Syf-Almjd/agentic-clean-coded): template where people and AI agents ship together
+- [flutter_clean_coded](https://github.com/Syf-Almjd/flutter_clean_coded): feature-first Clean Architecture starter
+- [dart_secure](https://github.com/Syf-Almjd/dart_secure): Flutter security toolkit on pub.dev
+- [uiflow](https://github.com/Syf-Almjd/uiflow): Flutter UI toolkit on pub.dev
+
 ## Author
 
 Built by **Saif Almajd**, full-stack and AI engineer. GitHub: [@Syf-Almjd](https://github.com/Syf-Almjd).
