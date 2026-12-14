@@ -2,14 +2,7 @@
 
 **Zero-trust security gateway for small language models and LLM agents: check prompts before the model sees them and score answers afterwards, without a second model call.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![CI](https://github.com/Syf-Almjd/Ravel/actions/workflows/ci.yml/badge.svg)](https://github.com/Syf-Almjd/Ravel/actions/workflows/ci.yml)
-[![Last commit](https://img.shields.io/github/last-commit/Syf-Almjd/Ravel)](https://github.com/Syf-Almjd/Ravel/commits/main)
-[![Stars](https://img.shields.io/github/stars/Syf-Almjd/Ravel?style=flat)](https://github.com/Syf-Almjd/Ravel/stargazers)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/backend-FastAPI-009688.svg)](https://fastapi.tiangolo.com/)
-[![Nuxt 4 / Vue 3](https://img.shields.io/badge/frontend-Nuxt%204%20%7C%20Vue%203-00DC82.svg)](https://nuxt.com/)
-[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
+[![](https://github.com/Syf-Almjd/Ravel/actions/workflows/ci.yml/badge.svg)](https://github.com/Syf-Almjd/Ravel/actions/workflows/ci.yml)
 
 **Only need the checks?** Ravel's check engine is a package of its own, `ravel-security`: a Python library, an HTTP server with a Docker image, and a TypeScript client. Read [docs/engine.md](docs/engine.md). If you are a coding agent adding it to an app, follow [docs/for-agents.md](docs/for-agents.md).
 
@@ -208,12 +201,11 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code 
 
 [MIT](LICENSE)
 
-## More projects
+## Other things I've built
 
-- [agentic-clean-coded](https://github.com/Syf-Almjd/agentic-clean-coded): template where people and AI agents ship together
-- [flutter_clean_coded](https://github.com/Syf-Almjd/flutter_clean_coded): feature-first Clean Architecture starter
-- [dart_secure](https://github.com/Syf-Almjd/dart_secure): Flutter security toolkit on pub.dev
-- [uiflow](https://github.com/Syf-Almjd/uiflow): Flutter UI toolkit on pub.dev
+- [fde-agent-kit](https://github.com/Syf-Almjd/fde-agent-kit), evals and failure rehearsal for agents
+- [webhook-relay](https://github.com/Syf-Almjd/webhook-relay), SSRF-safe webhook delivery, Spring Boot
+- [agentic-clean-coded](https://github.com/Syf-Almjd/agentic-clean-coded), template for people and agents shipping together
 
 ## Author
 
