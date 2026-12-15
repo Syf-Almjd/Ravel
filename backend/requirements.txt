@@ -3,7 +3,8 @@
 #   from the repository root:  pip install -r backend/requirements.txt ./packages/ravel-check
 #   from backend/:             pip install -r requirements.txt ../packages/ravel-check
 # Each is bounded below the next major version (for a 0.x release, below 1.0), so an upgrade that may break the
-# server is taken on purpose. 0.164.0 is the first FastAPI release with max_body_size, the request body limit.
+# server is taken on purpose. The server needs FastAPI 0.164.0 or later, the first release with max_body_size (the
+# request body limit); the lower bound is the release CI tests with.
 fastapi>=0.166.0,<1
 # 0.36.0 is the first uvicorn release that takes a protocol class (--http server_protocol:Protocol); the protocol
 # uses uvicorn's internals, which tests/test_server_protocol.py checks
