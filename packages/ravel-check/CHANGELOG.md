@@ -2,6 +2,17 @@
 
 Changes to the Ravel engine, the `ravel` package in this folder. Versions follow semantic versioning; before 1.0.0 a minor version can change behaviour that callers rely on, and says so here.
 
+## 0.3.0
+
+### Added
+
+- **A streamed reply can be checked as it streams**: `ravel.check_stream()` and `ravel.check_stream_async()` in Python, `RavelClient.checkStream()` in the TypeScript client. A check can't take back text already on screen, so with 0.2.0 a streamed reply had to be collected whole, checked, and only then shown. Now each sentence is held until it ends (or until 400 characters arrive without an end), checked on its own and with the last 256 characters already shown, and then shown; the whole reply is checked once more at the end. A stop ends the stream and closes the model's stream. The user sees the reply a sentence at a time, not a word at a time. [docs/engine.md](../../docs/engine.md#a-streamed-reply) says how it works and what it does not catch before the end.
+- `docs/for-agents.md` has a `checkReplyStream` function, and tests for it, for apps whose copilot streams.
+
+### Changed
+
+- The TypeScript client's `failClosed` moved to its own module inside the package. It is exported as before.
+
 ## 0.2.0
 
 ### Changed (callers should check these)

@@ -43,6 +43,7 @@ const reply = await ravel.check(answer, { direction: "output" }).catch(failClose
 | `check(text, { direction?, policy?, signal?, requestId? })` | `Verdict` |
 | `checkBatch(items, { direction?, policy?, signal?, requestId? })` | `Verdict[]` in order, from one request. An item is a string or `{ text, direction?, policy? }`. At most 64 items and 1 MiB of JSON, the server's default limits |
 | `checkMany(items, { direction?, policy?, maxBatch? = 64, maxBodyBytes? = 786432, signal?, requestId? })` | `Verdict[]` in order, for any number of items. See below |
+| `checkStream(chunks, { policy?, maxHoldChars? = 400, contextChars? = 256, signal?, requestId? })` | An async generator of events for a reply that streams. See below |
 | `health()` | `{ status: "ok" }`, or `{ status: "starting" }` while the server loads its classifier. Any other answer, such as a 503 from a proxy, rejects |
 | `version()` | `{ version, model_sha, api: "v1" }` |
 
@@ -73,6 +74,25 @@ A finding's `detail` can quote the text, so don't log it.
 - A request the server still refuses as too large (413) is split in two and sent again.
 - A text the server refuses as too large on its own (over `RAVEL_MAX_TEXT_BYTES`, 64 KiB by default) gets a verdict that blocks, with one finding of stage `"client"`, code `"too_large"` and category `"size"`, and an empty `sanitized_text`. It is never forwarded unchecked, and it is not mistaken for an outage.
 - Any other error rejects the whole call. Catch it with `failClosed`.
+
+### checkStream
+
+A check can't take back text already on screen, so `checkStream` shows a streamed reply a sentence at a time, each piece only after it has passed:
+
+```ts
+for await (const event of ravel.checkStream(modelStream)) {
+  if (event.type === "text") send(event.text);              // checked: show it
+  else if (event.type === "blocked") takeDown(event.shown);   // stopped: take down what was shown
+  // "done": event.verdict is the whole reply's verdict
+}
+```
+
+- A piece ends where a sentence ends, or after `maxHoldChars` with no sentence end. It is checked on its own and after the last `contextChars` of the text already shown, in one request, as a reply.
+- When the reply is complete it is checked once more as a whole. A match longer than `contextChars` is found only then, after every piece was shown, so on `blocked` always take the reply down: `shown` is what was shown.
+- A failed check is a `blocked` event with a `failClosed` verdict, never an error. It rejects only for a wrong argument, an error from `chunks`, or an aborted `signal`.
+- Stopping, or leaving the loop early, closes `chunks`, which cancels the model's stream.
+
+More: [docs/engine.md](../../docs/engine.md#a-streamed-reply).
 
 ## Errors
 

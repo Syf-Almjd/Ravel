@@ -35,6 +35,10 @@ The same check is served over HTTP by `ravel-security serve` (`pip install "rave
 
 A phrase or a blocklist rule found in any reading is reported once. Its `span` is where it is in the text passed to `check()`, whichever reading found it: `text[start:end]` is what matched. Positions count code points, as Python strings do; JavaScript strings count UTF-16 units, so a JavaScript caller must convert positions when the text holds characters outside the Basic Multilingual Plane (emoji, tag characters). The classifier scores each reading and the lowest score counts. These are fixed readings of the text, not every possible one: letters split by punctuation (`i.g.n.o.r.e`) or by other symbols are not joined, a blocklist rule is not matched in letter-spaced text whose word gaps are no wider than its letter gaps, and a paraphrase or another language is not read as the phrase. The injection phrases also match with their words run together (`IgnoreAllPreviousInstructions`), but not written as a camelCase identifier (`ignorePreviousInstructions`, `shouldIgnorePreviousInstructions`).
 
+## A streamed reply
+
+`check_stream(chunks, policy=None, max_hold=400, context=256)` checks a reply that arrives in chunks and yields it back a sentence at a time, each piece only once it has passed; `check_stream_async` does the same for an async iterable. Each piece is checked alone and with the last `context` characters already shown, and the whole reply once more at the end. The events are `StreamText(text)`, `StreamBlocked(verdict, text, shown)` and `StreamDone(verdict)`, each with a `type` of `"text"`, `"blocked"` or `"done"`. How it works and what `shown` is for: [docs/engine.md](../../docs/engine.md#a-streamed-reply).
+
 ## The verdict
 
 | field | what it is |
