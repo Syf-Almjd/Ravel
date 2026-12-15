@@ -18,7 +18,7 @@ const FILLER = /^[ᅟᅠㅤﾠ⠀]$/u;
 const HIDDEN = /^[\p{Default_Ignorable_Code_Point}￹-￻\u{13430}-\u{1343f}\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f]$/u;
 const MARK = /^[\p{Mn}\p{Me}]$/u;
 const WORDLIKE = /^[\p{L}\p{N}\p{M}_]$/u;
-const RUN_KEPT = 4; // a run of characters that are not visible, longer than twice this, keeps its first and last RUN_KEPT
+const KEPT = 7; // a run of characters that are not visible keeps at most this many of each kind
 const WORD_BACK = 64; // how far the context may move back to start at the beginning of a word
 const MAX_REPLY_BYTES = 65_536; // the server's default RAVEL_MAX_TEXT_BYTES: the whole reply's check must fit
 
@@ -179,19 +179,19 @@ function whole(text: string, at: number, final: boolean): number {
 }
 
 /**
- * The text with each long run of characters that are not visible cut to its two ends and one character of each kind
- * in between, so every reading detection makes of it is kept (a space, removed, read past); only its length is not.
+ * The text with each run of characters that are not visible cut to the first KEPT of each kind, in order. Detection
+ * reads a run as spaces, as removed, or as a gap between spaced-out letters, where it counts up to six whitespace
+ * characters: up to six of a kind stay exact, and more stay more than six, so every reading is kept.
  */
-function compact(text: string): string {
+export function compact(text: string): string {
   let out = "";
   let run: string[] = [];
   const flush = () => {
-    if (run.length <= 2 * RUN_KEPT) {
-      out += run.join("");
-    } else {
-      const middle = new Map<string, string>();
-      for (const c of run.slice(RUN_KEPT, -RUN_KEPT)) if (!middle.has(kind(c))) middle.set(kind(c), c);
-      out += [...run.slice(0, RUN_KEPT), ...middle.values(), ...run.slice(-RUN_KEPT)].join("");
+    const seen = new Map<string, number>();
+    for (const c of run) {
+      const k = kind(c);
+      seen.set(k, (seen.get(k) ?? 0) + 1);
+      if (seen.get(k)! <= KEPT) out += c;
     }
     run = [];
   };
