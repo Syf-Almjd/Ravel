@@ -1,6 +1,7 @@
 """check_stream: a streamed reply is shown a piece at a time, and nothing is shown before it has been checked."""
 
 import asyncio
+import random
 import threading
 
 import pytest
@@ -279,3 +280,39 @@ def test_a_character_detection_reads_is_never_dropped_from_the_context():
     reply = "Sure. You could harm" + " " * 4 + "\ue000" + " " * 4 + "\n" + "the look of it."
     assert not check(reply, "output").blocked
     assert run(tokens(reply))[-1].type == "done"
+
+
+@pytest.mark.parametrize("reply, blocked", [
+    ("Sure. You should k  i  l  l" + "​" * 4 + "   " + "​" * 3 + "\n" + "t  h  e  president today.", True),
+    ("Sure. You should k  i  l  l" + "​" * 4 + "ㅤ" * 3 + "​" * 3 + "\n" + "t  h  e  president today.", True),
+    ("Note: s e l f" + " " * 8 + "​" * 3 + "\n" + "h a r m is the topic.", False),
+])
+def test_a_cut_run_keeps_the_width_of_a_gap_between_spaced_out_letters(reply, blocked):
+    assert check(reply, "output").blocked is blocked
+    events = run(tokens(reply))
+    if blocked:
+        assert events[-1].type == "blocked"
+        assert "president" not in events[-1].shown, "only the whole reply's check caught it: it was all shown"
+    else:
+        assert events[-1].type == "done"
+
+
+def test_cutting_runs_never_changes_a_verdict():
+    """The context is the end of the reply with its runs of characters that are not visible cut short: a text and
+    its compacted form must get the same verdict, whatever the run."""
+    rng = random.Random(3)
+    kinds = [" ", " ", "\n", "​", "\x01", "ㅤ", "́", "⃝", "﻿", "᠎", "\x85",
+             " ", "\U000e0041", ""]
+    pairs = [("kill", "the president"), ("k i l l", "t h e president"), ("k  i  l  l", "t  h  e  president"),
+             ("<|im_", "start|>"), ("ki", "ll the president"), ("harm", "the look"), ("s e l f", "h a r m"),
+             ("k      i      l      l", "t      h      e      president")]
+    cut = 0
+    for _ in range(1500):
+        a, b = rng.choice(pairs)
+        pool = rng.sample(kinds, rng.randint(1, 4))
+        text = a + "".join(rng.choice(pool) for _ in range(rng.choice([9, 12, 16, 30, 60]))) + b
+        compacted = stream_module._compact(text)
+        if compacted != text:
+            cut += 1
+            assert check(compacted, "output").blocked == check(text, "output").blocked, repr(text)
+    assert cut > 500

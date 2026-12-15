@@ -46,7 +46,7 @@ SENTENCE_END = re.compile(r"[.!?\u2026][\"'\u201d\u2019\u00bb)\]]*\s+|[\u3002\uf
 # fillers, combining marks and runs of whitespace, so 400 zero-width spaces between the halves of a marker must not
 # push its first half out of the context. Every other character is visible, private-use and unassigned ones included:
 # detection reads them as they are, so they are never dropped.
-RUN_KEPT = 4     # a run of characters that are not visible, longer than twice this, keeps its first and last RUN_KEPT
+KEPT = 7         # a run of characters that are not visible keeps at most this many of each kind
 WORD_BACK = 64   # how far the context may move back to start at the beginning of a word
 
 
@@ -72,18 +72,21 @@ def _wordlike(c: str) -> bool:
 
 
 def _cut_run(run: list[str]) -> list[str]:
-    """A run of characters that are not visible, cut to its two ends and one character of each kind in between, so
-    every reading detection makes of it is kept (a space, removed, read past); only its length is not."""
-    if len(run) <= 2 * RUN_KEPT:
-        return run
-    middle: dict[str, str] = {}
-    for c in run[RUN_KEPT:-RUN_KEPT]:
-        middle.setdefault(_kind(c), c)
-    return run[:RUN_KEPT] + list(middle.values()) + run[-RUN_KEPT:]
+    """A run of characters that are not visible, with only the first ``KEPT`` of each kind kept, in order. Detection
+    reads a run as spaces, as removed, or as a gap between spaced-out letters, where it counts up to six whitespace
+    characters: up to six of a kind stay exact, and more stay more than six, so every reading is kept."""
+    seen: dict[str, int] = {}
+    kept: list[str] = []
+    for c in run:
+        k = _kind(c)
+        seen[k] = seen.get(k, 0) + 1
+        if seen[k] <= KEPT:
+            kept.append(c)
+    return kept
 
 
 def _compact(text: str) -> str:
-    """The text with each long run of characters that are not visible cut short (``_cut_run``)."""
+    """The text with each run of characters that are not visible cut short (``_cut_run``)."""
     out: list[str] = []
     run: list[str] = []
     for c in text:
