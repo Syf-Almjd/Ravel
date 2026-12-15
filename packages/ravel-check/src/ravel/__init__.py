@@ -31,7 +31,7 @@ DIRECTIONS = ("input", "output")
 
 @dataclass(frozen=True)
 class Finding:
-    stage: str                      # "sanitizer" | "blocklist" | "classifier"
+    stage: str                      # "sanitizer" | "blocklist" | "classifier"; "stream" for check_stream's max_bytes stop
     code: str                       # what was found: "prompt_injection", "passage_instruction", "blocklist", ...
     category: str                   # the kind to decide on: "injection", "indirect_injection", "size", ... (README)
     detail: str

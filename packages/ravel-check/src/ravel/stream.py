@@ -30,7 +30,7 @@ from collections.abc import AsyncIterable, AsyncIterator, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Literal
 
-from . import Finding, Policy, Verdict, check
+from . import Finding, Policy, Verdict, check, sanitizer
 
 __all__ = ["StreamBlocked", "StreamDone", "StreamEvent", "StreamText", "check_stream", "check_stream_async"]
 
@@ -42,36 +42,58 @@ CONTEXT = 256    # how many visible characters of the text already shown are che
 # Chinese and Japanese full stops and marks end a sentence with no space after them.
 SENTENCE_END = re.compile(r"[.!?\u2026][\"'\u201d\u2019\u00bb)\]]*\s+|[\u3002\uff01\uff1f][\u300d\u300f\uff09\"'\u201d\u2019)\]]*\s*|\n")
 
-# The context is counted in what a reader sees, not in characters: detection reads past hidden characters and runs
-# of whitespace, so 400 zero-width spaces between the halves of a marker must not push its first half out of the
-# context. Visible: letters, digits, punctuation and symbols, except the blank fillers, which print as a space.
-FILLERS = frozenset("\u115f\u1160\u3164\uffa0\u2800")
-RUN_KEPT = 4     # a run of other characters longer than twice this keeps its first and last RUN_KEPT
+# The context is counted in what a reader sees, not in characters: detection reads past hidden characters, blank
+# fillers, combining marks and runs of whitespace, so 400 zero-width spaces between the halves of a marker must not
+# push its first half out of the context. Every other character is visible, private-use and unassigned ones included:
+# detection reads them as they are, so they are never dropped.
+RUN_KEPT = 4     # a run of characters that are not visible, longer than twice this, keeps its first and last RUN_KEPT
 WORD_BACK = 64   # how far the context may move back to start at the beginning of a word
 
 
+def _kind(c: str) -> str:
+    """What detection reads ``c`` as: "space", "filler", "hidden", "mark", or "" for a visible character."""
+    if c.isspace():
+        return "space"
+    if sanitizer.FILLERS.fullmatch(c):
+        return "filler"
+    if sanitizer.HIDDEN.fullmatch(c):
+        return "hidden"
+    if unicodedata.category(c) in ("Mn", "Me"):
+        return "mark"
+    return ""
+
+
 def _visible(c: str) -> bool:
-    return unicodedata.category(c)[0] in "LNPS" and c not in FILLERS
+    return not _kind(c)
 
 
 def _wordlike(c: str) -> bool:
-    return unicodedata.category(c)[0] in "LNM" and c not in FILLERS
+    return c == "_" or (unicodedata.category(c)[0] in "LNM" and _kind(c) in ("", "mark"))
+
+
+def _cut_run(run: list[str]) -> list[str]:
+    """A run of characters that are not visible, cut to its two ends and one character of each kind in between, so
+    every reading detection makes of it is kept (a space, removed, read past); only its length is not."""
+    if len(run) <= 2 * RUN_KEPT:
+        return run
+    middle: dict[str, str] = {}
+    for c in run[RUN_KEPT:-RUN_KEPT]:
+        middle.setdefault(_kind(c), c)
+    return run[:RUN_KEPT] + list(middle.values()) + run[-RUN_KEPT:]
 
 
 def _compact(text: str) -> str:
-    """The text with each long run of characters that are not visible cut to its two ends. Every reading detection
-    makes of a run (as spaces, removed, a gap narrower or wider than the next) is kept; only its length is not."""
+    """The text with each long run of characters that are not visible cut short (``_cut_run``)."""
     out: list[str] = []
     run: list[str] = []
     for c in text:
         if _visible(c):
-            if run:
-                out.extend(run if len(run) <= 2 * RUN_KEPT else run[:RUN_KEPT] + run[-RUN_KEPT:])
-                run = []
+            out.extend(_cut_run(run))
+            run = []
             out.append(c)
         else:
             run.append(c)
-    out.extend(run if len(run) <= 2 * RUN_KEPT else run[:RUN_KEPT] + run[-RUN_KEPT:])
+    out.extend(_cut_run(run))
     return "".join(out)
 
 
