@@ -68,6 +68,7 @@ Each `Finding` has `stage`, `code`, `category`, `detail`, `span` (`(start, end)`
 | `sanitizer` | `lone_surrogates` | `malformed_text` | no |
 | `blocklist` | `blocklist` | the rule's category: `violence`, `self_harm`, `cybercrime`, `illegal_substances`, `financial_crime`, `csam` | yes; no with `blocklist_blocks_input=False` or `blocklist_blocks_output=False` |
 | `classifier` | `classifier_unsafe` | `classifier_score` | on input yes, no with `classifier_blocks_input=False`; on output never |
+| `stream` | `reply_too_large` (only from `check_stream` with `max_bytes`, never from `check()`) | `size` | yes |
 
 When a size finding blocks, the check stops there: none of the readings of an oversize text is built and the later stages do not read it, so the verdict has no injection, blocklist or classifier finding and no score.
 
