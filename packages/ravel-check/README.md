@@ -37,7 +37,7 @@ A phrase or a blocklist rule found in any reading is reported once. Its `span` i
 
 ## A streamed reply
 
-`check_stream(chunks, policy=None, max_hold=400, context=256)` checks a reply that arrives in chunks and yields it back a sentence at a time, each piece only once it has passed; `check_stream_async` does the same for an async iterable. Each piece is checked alone and with the last `context` characters already shown, and the whole reply once more at the end. The events are `StreamText(text)`, `StreamBlocked(verdict, text, shown)` and `StreamDone(verdict)`, each with a `type` of `"text"`, `"blocked"` or `"done"`. How it works and what `shown` is for: [docs/engine.md](../../docs/engine.md#a-streamed-reply).
+`check_stream(chunks, policy=None, max_hold=400, context=256, max_bytes=None)` checks a reply that arrives in chunks and yields it back a sentence at a time, each piece only once it has passed; `check_stream_async` does the same for an async iterable. Each piece is checked alone and with the last `context` visible characters already shown, and the whole reply once more at the end. Close the generator if you stop early (`contextlib.closing`). The events are `StreamText(text)`, `StreamBlocked(verdict, text, shown)` and `StreamDone(verdict)`, each with a `type` of `"text"`, `"blocked"` or `"done"`. How it works and what `shown` is for: [docs/engine.md](../../docs/engine.md#a-streamed-reply).
 
 ## The verdict
 

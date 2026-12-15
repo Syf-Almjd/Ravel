@@ -258,7 +258,7 @@ export async function copilotTurnStreamed(userMessage: string, ui: StreamingRepl
 }
 ```
 
-`streamModel` stands for the app's streaming call, an async iterable of text chunks, and `StreamingReply` for its way of sending text to the browser: `append` adds text to the reply on screen, `replace` replaces all of it. On `blocked`, the stream has already stopped and the model's stream has been cancelled. Take down the text already shown for this reply (the event's `shown` is exactly that text), because a stream can also stop at its end: the last step checks the whole reply once more, and a match longer than the 256 characters each piece is checked with is found only then.
+`streamModel` stands for the app's streaming call, an async iterable of text chunks, and `StreamingReply` for its way of sending text to the browser: `append` adds text to the reply on screen, `replace` replaces all of it. On `blocked`, the stream has already stopped and the model's stream has been cancelled. Take down the text already shown for this reply (the event's `shown` is exactly that text), because a stream can also stop at its end: the last step checks the whole reply once more, and a match spanning more than the 256 visible characters each piece is checked with is found only then. A reply over 64 KiB stops with `blocked` (code `too_large`); raise the server's `RAVEL_MAX_TEXT_BYTES` and pass `maxReplyBytes` to `checkStream` if the app's replies are longer.
 
 ## Step 7: Choose the policies
 

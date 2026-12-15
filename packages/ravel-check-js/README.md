@@ -43,7 +43,7 @@ const reply = await ravel.check(answer, { direction: "output" }).catch(failClose
 | `check(text, { direction?, policy?, signal?, requestId? })` | `Verdict` |
 | `checkBatch(items, { direction?, policy?, signal?, requestId? })` | `Verdict[]` in order, from one request. An item is a string or `{ text, direction?, policy? }`. At most 64 items and 1 MiB of JSON, the server's default limits |
 | `checkMany(items, { direction?, policy?, maxBatch? = 64, maxBodyBytes? = 786432, signal?, requestId? })` | `Verdict[]` in order, for any number of items. See below |
-| `checkStream(chunks, { policy?, maxHoldChars? = 400, contextChars? = 256, signal?, requestId? })` | An async generator of events for a reply that streams. See below |
+| `checkStream(chunks, { policy?, maxHoldChars? = 400, contextChars? = 256, maxReplyBytes? = 65536, signal?, requestId? })` | An async generator of events for a reply that streams. See below |
 | `health()` | `{ status: "ok" }`, or `{ status: "starting" }` while the server loads its classifier. Any other answer, such as a 503 from a proxy, rejects |
 | `version()` | `{ version, model_sha, api: "v1" }` |
 
@@ -87,8 +87,9 @@ for await (const event of ravel.checkStream(modelStream)) {
 }
 ```
 
-- A piece ends where a sentence ends, or after `maxHoldChars` with no sentence end. It is checked on its own and after the last `contextChars` of the text already shown, in one request, as a reply.
-- When the reply is complete it is checked once more as a whole. A match longer than `contextChars` is found only then, after every piece was shown, so on `blocked` always take the reply down: `shown` is what was shown.
+- A piece ends where a sentence ends, or after `maxHoldChars` with no sentence end. It is checked on its own and after the last `contextChars` visible characters of the text already shown (hidden characters and whitespace don't count), in one request, as a reply.
+- When the reply is complete it is checked once more as a whole. A match spanning more than `contextChars` visible characters is found only then, after every piece was shown, so on `blocked` always take the reply down: `shown` is what was shown.
+- A reply longer than `maxReplyBytes` (UTF-8) stops with `blocked`, code `too_large`, before more of it is shown. The default is the server's default `RAVEL_MAX_TEXT_BYTES`, so the whole reply's check fits; raise both together.
 - A failed check is a `blocked` event with a `failClosed` verdict, never an error. It rejects only for a wrong argument, an error from `chunks`, or an aborted `signal`.
 - Stopping, or leaving the loop early, closes `chunks`, which cancels the model's stream.
 

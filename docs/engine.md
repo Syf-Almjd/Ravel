@@ -252,14 +252,21 @@ Each finding has `span`, in code points as the server sends it, and `spanUtf16`,
 
 A check can't take back text that is already on screen, so a streamed reply can't be shown word by word and checked afterwards. `check_stream` (Python) and `checkStream` (TypeScript) show it a sentence at a time instead:
 
-1. The reply is held until a sentence ends (`.`, `?`, `!` and their CJK forms, then whitespace, or a line break), or until 400 characters have arrived without one, when it is cut at the last space.
-2. That piece is checked on its own and together with the last 256 characters already shown, as a reply (`direction: "output"`), so a marker or a blocklist word cut in two between pieces is read whole. From TypeScript both checks go in one request.
-3. If both pass, the piece's `sanitized_text` is yielded as a `text` event. If either blocks, a `blocked` event ends the stream, the rest of the reply is never shown, and the model's stream is closed.
-4. When the reply is complete it is checked once more as a whole, so a stream that ends in `done` got the same verdict as checking the whole reply. A match longer than the 256 characters of context is found only here, after every piece has been shown: the `blocked` event's `shown` is then the whole reply, and the app takes it down.
+1. The reply is held until a sentence ends, or until 400 characters have arrived without an end, when it is cut at the last space. A sentence ends at `.`, `?` or `!` followed by whitespace, at `。`, `！` or `？` with or without a space, or at a line break.
+2. That piece is checked on its own and together with the end of the text already shown, as a reply (`direction: "output"`), so a marker or a blocklist phrase cut in two between pieces is read whole. From TypeScript both checks go in one request.
+   - The end of the text shown is counted in **visible characters**: letters, digits, punctuation and symbols. Detection reads past hidden characters and whitespace, so padding made of them (400 zero-width spaces between `<|im_` and `start|>`, say) does not push the first half of a match out of it. A long run of such characters is checked as its first and last four, which every reading of it keeps.
+   - It starts at the beginning of a word, so a word cut in two can't make a match the whole reply doesn't have ("charm the" read as "harm the").
+3. If both checks pass, the piece's `sanitized_text` is yielded as a `text` event. If either blocks, a `blocked` event ends the stream, the rest of the reply is never shown, and the model's stream is closed before the event is yielded.
+4. When the reply is complete it is checked once more as a whole, so a stream that ends in `done` got the same verdict as checking the whole reply. A match that spans more than the 256 visible characters of context is found only here, after every piece has been shown: the `blocked` event's `shown` is then the whole reply, and the app takes it down.
 
-A `blocked` event has `verdict` (the verdict that blocked), `text` (what that verdict checked; its spans point into it, and it can hold what blocked, so don't log it) and `shown` (every text shown before, joined). In TypeScript a failed check, a timeout or an unreachable server is a `blocked` event with a `failClosed` verdict, never an error, so a piece is never shown unchecked. In Python an error from `check()` is raised, as `check()` raises it. Leaving the loop early closes the model's stream in both.
+A `blocked` event has `verdict` (the verdict that blocked), `text` (what that verdict checked; its spans point into it, and it can hold what blocked, so don't log it) and `shown` (every text shown before, joined).
 
-Each piece costs one request, two checks of at most about 660 characters. On the machine of the table below that was about 3.5 ms of checking per piece, in-process. `maxHoldChars` (`max_hold`) and `contextChars` (`context`) change the two limits.
+- **Failures.** In TypeScript a failed check, a timeout or an unreachable server is a `blocked` event with a `failClosed` verdict, never an error, so a piece is never shown unchecked. In Python an error from `check()` is raised, as `check()` raises it.
+- **Size.** The TypeScript client stops with `blocked` (stage `client`, code `too_large`, category `size`) once the reply passes `maxReplyBytes`, 65,536 UTF-8 bytes by default, the server's default `RAVEL_MAX_TEXT_BYTES`, so the whole reply's check always fits. Raise both for longer replies. Python has no limit unless `max_bytes` is given.
+- **Stopping early.** TypeScript closes the model's stream when the loop is left. In Python, close the generator (`contextlib.closing`, or `aclosing` for `check_stream_async`), which closes the model's stream; Python closes a generator left with `break` only when it is collected.
+- **The event loop.** `check_stream_async` runs its checks in a worker thread, so the event loop goes on serving.
+
+Each piece costs one request and two checks. On the machine of the table below that was about 3 ms of checking per piece of ordinary English, in-process; text with accents and hidden characters is read more ways and took about 15 ms. `maxHoldChars` (`max_hold`) and `contextChars` (`context`) change the two limits.
 
 ## Policies
 
