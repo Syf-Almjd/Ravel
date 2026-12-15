@@ -140,3 +140,25 @@ export interface RavelClientOptions {
   /** A fetch to use instead of the global one. */
   fetch?: typeof fetch | undefined;
 }
+
+export interface CheckStreamOptions extends RequestOptions {
+  /** The policy each piece and the whole reply are checked with. Default: the server's "default" policy. */
+  policy?: Policy | undefined;
+  /** The most characters (UTF-16 units) held back waiting for a sentence to end. Default 400. */
+  maxHoldChars?: number | undefined;
+  /** How much of the text already shown is checked again with each new piece, in UTF-16 units. Default 256. */
+  contextChars?: number | undefined;
+}
+
+/**
+ * What `checkStream` yields:
+ * - `text`: checked text to show now. The texts of a stream, joined, are what the user has seen.
+ * - `blocked`: the stream stopped, and no more text follows. `shown` is every text shown before it, joined: take it
+ *   down. `verdict` is the verdict that blocked (made by `failClosed` when there was no verdict), and its spans point
+ *   into `text`, which can hold what blocked: don't log it or show it.
+ * - `done`: the reply is complete, every piece was shown, and the whole reply passed. `verdict` is its verdict.
+ */
+export type StreamEvent =
+  | { type: "text"; text: string }
+  | { type: "blocked"; verdict: Verdict; text: string; shown: string }
+  | { type: "done"; verdict: Verdict };

@@ -7,14 +7,17 @@ import {
   RavelTimeoutError,
   RavelUnavailableError,
 } from "./errors.js";
+import { checkStream } from "./stream.js";
 import type {
   BatchItem,
   CheckManyOptions,
   CheckOptions,
+  CheckStreamOptions,
   Finding,
   Health,
   RavelClientOptions,
   RequestOptions,
+  StreamEvent,
   Verdict,
   VersionInfo,
 } from "./types.js";
@@ -106,6 +109,28 @@ export class RavelClient {
     }
     if (group.length > 0) verdicts.push(...(await this.#batchOrSplit(group, options)));
     return verdicts;
+  }
+
+  /**
+   * Check a model's reply while it streams, and yield it piece by piece once each piece has passed. A piece ends where
+   * a sentence ends, or after `maxHoldChars` with no sentence end. Each piece is checked on its own and together with
+   * the last `contextChars` of the text already shown, in one request, so a marker cut in two between pieces is still
+   * read whole; when the reply is complete it is checked once more as a whole. The texts are `sanitized_text`.
+   *
+   * It never rejects for a failed check: with no verdict it yields `blocked` with a `failClosed` verdict and stops.
+   * It rejects for a wrong argument, an error from `chunks`, and an aborted `signal`. Stopping, or leaving the loop
+   * early, closes `chunks`, so a model's stream that is no longer read is cancelled.
+   *
+   *   for await (const event of ravel.checkStream(modelChunks)) {
+   *     if (event.type === "text") send(event.text);
+   *     else if (event.type === "blocked") takeDown(event.shown);  // what was shown before the stop
+   *   }
+   */
+  checkStream(
+    chunks: AsyncIterable<string> | Iterable<string>,
+    options: CheckStreamOptions = {},
+  ): AsyncGenerator<StreamEvent, void, undefined> {
+    return checkStream(this, chunks, options);
   }
 
   /**
