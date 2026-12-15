@@ -3,8 +3,11 @@ export type Direction = "input" | "output";
 
 /** One thing a check found. Mirrors `ravel.Finding` in Python. */
 export interface Finding {
-  /** The stage that found it. "client" appears only in a verdict made by `failClosed()`. */
-  stage: "sanitizer" | "blocklist" | "classifier" | "client";
+  /**
+   * The stage that found it. "client" appears only in a verdict the client makes (`failClosed()`, or a text the server
+   * refused as too large); "stream" only in a `checkStream` stop for a reply over `maxReplyBytes`.
+   */
+  stage: "sanitizer" | "blocklist" | "classifier" | "client" | "stream";
   /**
    * What was found: "prompt_injection", "passage_instruction", "template_marker", "blocklist", "classifier_unsafe",
    * "payload_too_large", ...
@@ -152,7 +155,7 @@ export interface CheckStreamOptions extends RequestOptions {
    */
   contextChars?: number | undefined;
   /**
-   * Stop with `blocked` (stage "client", code "too_large", category "size") once the reply passes this many UTF-8
+   * Stop with `blocked` (stage "stream", code "reply_too_large", category "size") once the reply passes this many UTF-8
    * bytes, before any more of it is shown. Default 65536, the server's default RAVEL_MAX_TEXT_BYTES, so the whole
    * reply's last check always fits. Raise both together for longer replies.
    */

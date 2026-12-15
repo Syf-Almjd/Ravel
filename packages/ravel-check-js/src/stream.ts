@@ -9,18 +9,29 @@ const CONTEXT = 256;
 // whitespace, or a line break. "3.5 mg" is not an end. Chinese and Japanese marks end a sentence with no space after.
 const SENTENCE_END = /[.!?\u2026]["'\u201d\u2019\u00bb)\]]*\s+|[\u3002\uff01\uff1f][\u300d\u300f\uff09"'\u201d\u2019)\]]*\s*|\n/g;
 
-// The context is counted in what a reader sees, as in Python's ravel.stream: letters, digits, punctuation and
-// symbols, except the blank fillers. Detection reads past hidden characters and whitespace runs, so padding made of
-// them must not push the first half of a marker out of the context.
-const VISIBLE = /^[\p{L}\p{N}\p{P}\p{S}]$/u;
-const WORDLIKE = /^[\p{L}\p{N}\p{M}]$/u;
-const FILLERS = new Set(["\u115f", "\u1160", "\u3164", "\uffa0", "\u2800"]);
-const RUN_KEPT = 4; // a run of other characters longer than twice this keeps its first and last RUN_KEPT
+// The context is counted in what a reader sees, as in Python's ravel.stream: detection reads past hidden characters,
+// blank fillers, combining marks and runs of whitespace, so padding made of them must not push the first half of a
+// marker out of the context. Every other character is visible, private-use and unassigned ones included: detection
+// reads them as they are, so they are never dropped.
+const SPACE = /^[\s\x1c-\x1f\x85]$/u;
+const FILLER = /^[ᅟᅠㅤﾠ⠀]$/u;
+const HIDDEN = /^[\p{Default_Ignorable_Code_Point}￹-￻\u{13430}-\u{1343f}\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f]$/u;
+const MARK = /^[\p{Mn}\p{Me}]$/u;
+const WORDLIKE = /^[\p{L}\p{N}\p{M}_]$/u;
+const RUN_KEPT = 4; // a run of characters that are not visible, longer than twice this, keeps its first and last RUN_KEPT
 const WORD_BACK = 64; // how far the context may move back to start at the beginning of a word
 const MAX_REPLY_BYTES = 65_536; // the server's default RAVEL_MAX_TEXT_BYTES: the whole reply's check must fit
 
-const visible = (c: string) => VISIBLE.test(c) && !FILLERS.has(c);
-const wordlike = (c: string) => WORDLIKE.test(c) && !FILLERS.has(c);
+/** What detection reads `c` as: "space", "filler", "hidden", "mark", or "" for a visible character. */
+function kind(c: string): string {
+  if (c !== "﻿" && SPACE.test(c)) return "space";
+  if (FILLER.test(c)) return "filler";
+  if (HIDDEN.test(c)) return "hidden";
+  if (MARK.test(c)) return "mark";
+  return "";
+}
+const visible = (c: string) => kind(c) === "";
+const wordlike = (c: string) => WORDLIKE.test(c) && (kind(c) === "" || kind(c) === "mark");
 
 /** The two calls checkStream needs, so this module does not import the client. */
 export interface Checker {
@@ -79,21 +90,52 @@ export async function* checkStream(
     return alone.sanitized_text ? { type: "text", text: alone.sanitized_text } : undefined;
   }
 
-  // A for await loop closes `chunks` when it is left early: on a stop, or when the reader of this generator stops.
-  for await (const chunk of chunks as AsyncIterable<string>) {
-    if (typeof chunk !== "string") throw new TypeError(`each chunk must be a string, not ${typeof chunk}`);
-    pending += chunk;
-    bytes += encoder.encode(chunk).length;
-    if (bytes > maxBytes) {
-      yield { type: "blocked", verdict: tooLong(maxBytes), text: "", shown };
-      return;
+  // The source is closed before a stop is yielded, and when the reader of this generator stops early.
+  const source =
+    Symbol.asyncIterator in chunks
+      ? (chunks as AsyncIterable<string>)[Symbol.asyncIterator]()
+      : (chunks as Iterable<string>)[Symbol.iterator]();
+  let open = true;
+  const close = async () => {
+    if (!open) return;
+    open = false;
+    await source.return?.();
+  };
+  try {
+    for (;;) {
+      let step: IteratorResult<string>;
+      try {
+        step = await source.next();
+      } catch (error) {
+        open = false; // a source that threw is finished
+        throw error;
+      }
+      if (step.done) {
+        open = false;
+        break;
+      }
+      const chunk: unknown = step.value;
+      if (typeof chunk !== "string") throw new TypeError(`each chunk must be a string, not ${typeof chunk}`);
+      pending += chunk;
+      bytes += encoder.encode(chunk).length;
+      if (bytes > maxBytes) {
+        await close();
+        yield { type: "blocked", verdict: tooLong(maxBytes), text: "", shown };
+        return;
+      }
+      for (let at = cut(pending, maxHold, false); at > 0; at = cut(pending, maxHold, false)) {
+        const event = await judge(pending.slice(0, at));
+        pending = pending.slice(at);
+        if (event?.type === "blocked") {
+          await close();
+          yield event;
+          return;
+        }
+        if (event) yield event;
+      }
     }
-    for (let at = cut(pending, maxHold, false); at > 0; at = cut(pending, maxHold, false)) {
-      const event = await judge(pending.slice(0, at));
-      pending = pending.slice(at);
-      if (event) yield event;
-      if (event?.type === "blocked") return;
-    }
+  } finally {
+    await close();
   }
   for (let at = cut(pending, maxHold, true); at > 0; at = cut(pending, maxHold, true)) {
     const event = await judge(pending.slice(0, at));
@@ -137,14 +179,20 @@ function whole(text: string, at: number, final: boolean): number {
 }
 
 /**
- * The text with each long run of characters that are not visible cut to its two ends. Every reading detection makes
- * of a run (as spaces, removed, a gap narrower or wider than the next) is kept; only its length is not.
+ * The text with each long run of characters that are not visible cut to its two ends and one character of each kind
+ * in between, so every reading detection makes of it is kept (a space, removed, read past); only its length is not.
  */
 function compact(text: string): string {
   let out = "";
   let run: string[] = [];
   const flush = () => {
-    out += (run.length <= 2 * RUN_KEPT ? run : [...run.slice(0, RUN_KEPT), ...run.slice(-RUN_KEPT)]).join("");
+    if (run.length <= 2 * RUN_KEPT) {
+      out += run.join("");
+    } else {
+      const middle = new Map<string, string>();
+      for (const c of run.slice(RUN_KEPT, -RUN_KEPT)) if (!middle.has(kind(c))) middle.set(kind(c), c);
+      out += [...run.slice(0, RUN_KEPT), ...middle.values(), ...run.slice(-RUN_KEPT)].join("");
+    }
     run = [];
   };
   for (const c of text) {
@@ -181,8 +229,8 @@ function tooLong(maxBytes: number): Verdict {
     flagged: false,
     reasons: [
       {
-        stage: "client",
-        code: "too_large",
+        stage: "stream",
+        code: "reply_too_large",
         category: "size",
         detail: `the reply passed ${maxBytes} bytes (maxReplyBytes)`,
         span: null,
