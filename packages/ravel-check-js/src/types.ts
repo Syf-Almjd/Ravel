@@ -146,8 +146,17 @@ export interface CheckStreamOptions extends RequestOptions {
   policy?: Policy | undefined;
   /** The most characters (UTF-16 units) held back waiting for a sentence to end. Default 400. */
   maxHoldChars?: number | undefined;
-  /** How much of the text already shown is checked again with each new piece, in UTF-16 units. Default 256. */
+  /**
+   * How much of the text already shown is checked again with each new piece, counted in visible characters (letters,
+   * digits, punctuation, symbols), so hidden characters and whitespace can't push a split marker out of it. Default 256.
+   */
   contextChars?: number | undefined;
+  /**
+   * Stop with `blocked` (stage "client", code "too_large", category "size") once the reply passes this many UTF-8
+   * bytes, before any more of it is shown. Default 65536, the server's default RAVEL_MAX_TEXT_BYTES, so the whole
+   * reply's last check always fits. Raise both together for longer replies.
+   */
+  maxReplyBytes?: number | undefined;
 }
 
 /**
