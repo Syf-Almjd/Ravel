@@ -20,7 +20,7 @@ The limits per client address (5 login attempts a minute, 2 chunked bodies read 
 
 1. Rotate the token signing key: set a new `RAVEL_JWT_SECRET` of 32 characters or more, or delete the old key file so that a new one is written (`docker compose exec ravel rm /app/backend/data/.secret_key`, then `docker compose restart ravel`; without Docker, delete `backend/data/.secret_key` and restart the server). Everyone logs in again.
 2. Review the admin accounts on the Admin page, and set any account that should not be an admin back to a user.
-3. Install the backend's dependencies again (`pip install -r backend/requirements.txt`), or rebuild the image with `docker compose up -d --build`: the server needs FastAPI 0.164.0 or later and uvicorn 0.36.0 or later.
+3. Install the backend's dependencies again (`pip install -r backend/requirements.txt`), or rebuild the image with `docker compose up -d --build`: the server needs FastAPI 0.166.0 or later and uvicorn 0.36.0 or later.
 4. Open the Admin page and check each setting, then save. The server now enforces them, and a stored value it can't read shows as off or 0 until it is saved again.
 5. Without Docker, in a git checkout whose admin saved a security policy: `backend/data/security_policy.yaml` is no longer tracked, so `git pull` stops on it. Keep it, pull, and put it back:
    ```bash
