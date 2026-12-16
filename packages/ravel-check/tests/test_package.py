@@ -7,7 +7,7 @@ import ravel
 
 
 def test_the_version_is_written_once():
-    assert metadata.version("ravel-security") == ravel.__version__ == "0.2.0"
+    assert metadata.version("ravel-security") == ravel.__version__ == "0.3.0"
 
 
 def test_the_package_is_typed_and_ships_its_data():
@@ -32,5 +32,6 @@ def test_the_annotations_of_the_public_api_resolve():
 
 
 def test_the_public_names():
-    assert ravel.__all__ == ["Finding", "ModelIntegrityError", "Policy", "Verdict", "check", "__version__"]
+    assert ravel.__all__ == ["Finding", "ModelIntegrityError", "Policy", "StreamBlocked", "StreamDone", "StreamEvent",
+                             "StreamText", "Verdict", "check", "check_stream", "check_stream_async", "__version__"]
     assert ravel.DIRECTIONS == ("input", "output")

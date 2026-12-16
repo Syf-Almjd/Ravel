@@ -1,8 +1,9 @@
 """Ravel's checks as a library: one call, no server, no model call.
 
-    from ravel import check
+    from ravel import check, check_stream
     verdict = check(user_prompt)                       # direction="input"
     verdict = check(model_reply, direction="output")
+    for event in check_stream(model_chunks): ...      # a streamed reply, checked a sentence at a time (ravel.stream)
 
 On input it runs the sanitizer (hidden characters, size, injection phrases and markers, instructions written into a
 passage for a model) and the guard (the keyword blocklist,
@@ -21,15 +22,16 @@ from typing import Literal
 from . import guard, passages, sanitizer
 from .guard import ModelIntegrityError
 
-__all__ = ["Finding", "ModelIntegrityError", "Policy", "Verdict", "check", "__version__"]
-__version__ = "0.2.0"
+__all__ = ["Finding", "ModelIntegrityError", "Policy", "StreamBlocked", "StreamDone", "StreamEvent", "StreamText", "Verdict",
+           "check", "check_stream", "check_stream_async", "__version__"]
+__version__ = "0.3.0"
 
 DIRECTIONS = ("input", "output")
 
 
 @dataclass(frozen=True)
 class Finding:
-    stage: str                      # "sanitizer" | "blocklist" | "classifier"
+    stage: str                      # "sanitizer" | "blocklist" | "classifier"; "stream" for check_stream's max_bytes stop
     code: str                       # what was found: "prompt_injection", "passage_instruction", "blocklist", ...
     category: str                   # the kind to decide on: "injection", "indirect_injection", "size", ... (README)
     detail: str
@@ -163,3 +165,13 @@ def check(text: str, direction: Literal["input", "output"] = "input", *, policy:
                                     blocks=is_input and p.classifier_blocks_input))
 
     return verdict()
+
+
+from .stream import (  # noqa: E402  (stream.py imports check() from here)
+    StreamBlocked,
+    StreamDone,
+    StreamEvent,
+    StreamText,
+    check_stream,
+    check_stream_async,
+)

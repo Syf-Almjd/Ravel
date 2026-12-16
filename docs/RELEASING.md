@@ -76,6 +76,7 @@ The image's `org.opencontainers.image.source` label links the package to this re
    - `packages/ravel-check/tests/test_package.py`, which pins it;
    - `packages/ravel-check-js/package.json` and its lock file: `cd packages/ravel-check-js && npm version X.Y.Z --no-git-tag-version`;
    - `packages/ravel-check/openapi.json`: `ravel-security openapi > packages/ravel-check/openapi.json`, which carries the version;
+   - `SECURITY.md`, whose table of supported versions names the engine's minor version (`0.3.x`, `< 0.3`); `backend/tests/test_deployment.py` checks it;
    - the version the docs pin: every `0.1.0`-style version in `docs/for-agents.md` (steps 2, 3, 4 and 10) and any other doc that names one. CI's `release-checks` job fails until each pinned version is the packages' version.
 2. Tag the merge commit on `main` and push the tag:
 

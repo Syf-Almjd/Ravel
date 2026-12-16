@@ -3,8 +3,11 @@ export type Direction = "input" | "output";
 
 /** One thing a check found. Mirrors `ravel.Finding` in Python. */
 export interface Finding {
-  /** The stage that found it. "client" appears only in a verdict made by `failClosed()`. */
-  stage: "sanitizer" | "blocklist" | "classifier" | "client";
+  /**
+   * The stage that found it. "client" appears only in a verdict the client makes (`failClosed()`, or a text the server
+   * refused as too large); "stream" only in a `checkStream` stop for a reply over `maxReplyBytes`.
+   */
+  stage: "sanitizer" | "blocklist" | "classifier" | "client" | "stream";
   /**
    * What was found: "prompt_injection", "passage_instruction", "template_marker", "blocklist", "classifier_unsafe",
    * "payload_too_large", ...
@@ -140,3 +143,34 @@ export interface RavelClientOptions {
   /** A fetch to use instead of the global one. */
   fetch?: typeof fetch | undefined;
 }
+
+export interface CheckStreamOptions extends RequestOptions {
+  /** The policy each piece and the whole reply are checked with. Default: the server's "default" policy. */
+  policy?: Policy | undefined;
+  /** The most characters (UTF-16 units) held back waiting for a sentence to end. Default 400. */
+  maxHoldChars?: number | undefined;
+  /**
+   * How much of the text already shown is checked again with each new piece, counted in visible characters (letters,
+   * digits, punctuation, symbols), so hidden characters and whitespace can't push a split marker out of it. Default 256.
+   */
+  contextChars?: number | undefined;
+  /**
+   * Stop with `blocked` (stage "stream", code "reply_too_large", category "size") once the reply passes this many UTF-8
+   * bytes, before any more of it is shown. Default 65536, the server's default RAVEL_MAX_TEXT_BYTES, so the whole
+   * reply's last check always fits. Raise both together for longer replies.
+   */
+  maxReplyBytes?: number | undefined;
+}
+
+/**
+ * What `checkStream` yields:
+ * - `text`: checked text to show now. The texts of a stream, joined, are what the user has seen.
+ * - `blocked`: the stream stopped, and no more text follows. `shown` is every text shown before it, joined: take it
+ *   down. `verdict` is the verdict that blocked (made by `failClosed` when there was no verdict), and its spans point
+ *   into `text`, which can hold what blocked: don't log it or show it.
+ * - `done`: the reply is complete, every piece was shown, and the whole reply passed. `verdict` is its verdict.
+ */
+export type StreamEvent =
+  | { type: "text"; text: string }
+  | { type: "blocked"; verdict: Verdict; text: string; shown: string }
+  | { type: "done"; verdict: Verdict };
